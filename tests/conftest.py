@@ -11,10 +11,11 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from tools.fetch_comments import CommentHighlight, CommentThread
-from tools.fetch_content import DocumentMetadata, FetchedMedia
-from tools.fetch_hacker_news import HackerNewsItem
-from tools.summary import SummaryResult
+from tools.fetch_comments import CommentHighlight, CommentThread  # noqa: E402
+from tools.fetch_content import DocumentMetadata, FetchedMedia  # noqa: E402
+from tools.fetch_hacker_news import HackerNewsItem  # noqa: E402
+from agent.models import AgentPlan, AgentToolStep  # noqa: E402
+from tools.summary import SummaryResult  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -141,4 +142,71 @@ def stub_fetch_tools(monkeypatch):
                 insights=["Key insight A", "Key insight B"],
             )
 
+        def summarise_comment_highlights(self, *, story_title, highlights):
+            results = []
+            for highlight in highlights:
+                results.append(
+                    SimpleNamespace(
+                        comment_id=highlight.comment_id,
+                        summary=f"{highlight.author} takeaway",
+                        tags=["discussion"],
+                    )
+                )
+            return results
+
     monkeypatch.setattr("agent.workflow.DeepSeekSummarizer", StubSummariser)
+
+    class StubAgentController:
+        def __init__(
+            self,
+            settings,
+            *,
+            content_enabled: bool,
+            comments_enabled: bool,
+            summary_enabled: bool,
+        ):
+            self._settings = settings
+            self._content_enabled = content_enabled
+            self._comments_enabled = comments_enabled
+            self._summary_enabled = summary_enabled
+
+        def plan(self, context, candidates):
+            selected = [item.id for item in candidates[: self._settings.agent.max_items]]
+            steps: list[AgentToolStep] = []
+            if self._content_enabled and selected:
+                steps.append(
+                    AgentToolStep(
+                        tool="fetch_content",
+                        arguments={"story_ids": selected},
+                        rationale="stub default",
+                    )
+                )
+            if self._comments_enabled and selected:
+                steps.append(
+                    AgentToolStep(
+                        tool="fetch_comments",
+                        arguments={"story_ids": selected},
+                        rationale="stub default",
+                    )
+                )
+            if self._summary_enabled and selected:
+                steps.append(
+                    AgentToolStep(
+                        tool="summarise_article",
+                        arguments={"story_ids": selected},
+                        rationale="stub default",
+                    )
+                )
+                if self._comments_enabled:
+                    steps.append(
+                        AgentToolStep(
+                            tool="summarise_comments",
+                            arguments={"story_ids": selected},
+                            rationale="stub default",
+                        )
+                    )
+            steps.append(AgentToolStep(tool="compose_markdown"))
+            steps.append(AgentToolStep(tool="validate_markdown"))
+            return AgentPlan(selected_story_ids=selected, tool_steps=steps)
+
+    monkeypatch.setattr("agent.workflow.AgentController", StubAgentController)

@@ -28,6 +28,7 @@ class CommentHighlight:
     created_at: datetime
     depth: int
     url: str
+    reply_count: int = 0
 
 
 @dataclass
@@ -109,6 +110,9 @@ class FetchComments:
                             queue.append((kid, depth + 1))
                     continue
 
+                reply_candidates = [
+                    kid for kid in (comment_payload.get("kids") or []) if isinstance(kid, int)
+                ]
                 created_at = datetime.fromtimestamp(
                     int(comment_payload.get("time") or 0), tz=timezone.utc
                 )
@@ -122,13 +126,12 @@ class FetchComments:
                         created_at=created_at,
                         depth=depth,
                         url=url,
+                        reply_count=len(reply_candidates),
                     )
                 )
 
-                kids = comment_payload.get("kids") or []
-                for kid in kids:
-                    if isinstance(kid, int):
-                        queue.append((kid, depth + 1))
+                for kid in reply_candidates:
+                    queue.append((kid, depth + 1))
 
             heat_score = 0.0
             if total_count:

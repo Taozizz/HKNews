@@ -29,6 +29,10 @@ TOOL_CATALOGUE: dict[str, str] = {
         "Call DeepSeek summariser to condense story content into a short narrative "
         "and actionable insights. Input must include metadata + optional article text."
     ),
+    "summarise_comments": (
+        "Condense high-signal discussion highlights into short takeaways and optional tags "
+        "to surface the strongest viewpoints."
+    ),
 }
 
 

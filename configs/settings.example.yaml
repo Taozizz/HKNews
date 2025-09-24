@@ -7,7 +7,7 @@
     "history_window": 5
   },
   "network": {
-    "request_timeout": 10,
+    "request_timeout": 120,
     "max_retries": 3,
     "user_agent": "HKNews-Agent/0.1"
   },
@@ -29,9 +29,16 @@
   "summary": {
     "enabled": true,
     "model": "deepseek-v3.1",
-    "max_tokens": 6000,
+    "max_tokens": 10000,
     "temperature": 0.3,
     "insight_count": 3
+  },
+  "planner": {
+    "enabled": true,
+    "model": "deepseek-reasoner",
+    "max_tokens": 10000,
+    "temperature": 0.0,
+    "allow_unavailable_tools": false
   },
   "credentials": {
     "deepseek_api_key": "${DEEPSEEK_API_KEY}",

@@ -4,16 +4,18 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from dataclasses import asdict
 from datetime import datetime
-from urllib.parse import urljoin, urlparse
 from pathlib import Path
-from typing import Iterable, List, Optional
+from urllib.parse import urljoin, urlparse
+from typing import Dict, Iterable, List, Optional, Sequence, Set
 
 from .config import AppSettings
 from bs4 import BeautifulSoup
 
 from .models import (
+    AgentPlan,
     ArticleContent,
     ContentMetadata,
     DecisionContext,
@@ -28,6 +30,7 @@ from .models import (
 )
 from .prompts import TOOL_CATALOGUE, build_prompt_bundle
 from .reporting import MarkdownReportWriter
+from .controller import AgentController
 from tools import (
     FetchComments,
     FetchCommentsError,
@@ -75,7 +78,6 @@ class Workflow:
         else:
             self._content_fetcher = None
 
-        comments_settings = settings.comments
         if settings.agent.enable_comments:
             self._comments_fetcher = comments_fetcher or FetchComments(
                 timeout=network.request_timeout,
@@ -107,6 +109,22 @@ class Workflow:
 
         self._report_writer = report_writer or MarkdownReportWriter()
         self._tool_usage: list[str] = []
+        default_tools: set[str] = set()
+        if self._content_fetcher is not None:
+            default_tools.add("fetch_content")
+        if self._comments_fetcher is not None:
+            default_tools.add("fetch_comments")
+        if self._summariser is not None:
+            default_tools.add("summarise_article")
+            if self._comments_fetcher is not None:
+                default_tools.add("summarise_comments")
+        self._default_story_tools = frozenset(default_tools)
+        self._planner = AgentController(
+            settings,
+            content_enabled=self._content_fetcher is not None,
+            comments_enabled=self._comments_fetcher is not None,
+            summary_enabled=self._summariser is not None,
+        )
 
     def run(self, output_dir: Path, dry_run: bool = False) -> Path | None:
         output_dir.mkdir(parents=True, exist_ok=True)
@@ -124,6 +142,19 @@ class Workflow:
             return None
 
         candidates = self._fetch_candidate_items()
+        plan = self._planner.plan(decision_context, candidates)
+        selected_items, story_tool_map, global_tool_sequence = self._prepare_execution_targets(
+            plan, candidates
+        )
+        candidate_lookup = {item.id: item for item in candidates}
+        if plan.notes:
+            LOGGER.info("Planner notes: %s", plan.notes)
+        LOGGER.debug(
+            "Planner selected ids: %s; tool sequence: %s",
+            plan.selected_story_ids,
+            [step.tool for step in plan.tool_steps],
+        )
+
         prompt_bundle = build_prompt_bundle(decision_context, candidates)
         LOGGER.debug(
             "Prepared agent prompts: system=%s chars, user=%s chars",
@@ -131,10 +162,9 @@ class Workflow:
             len(prompt_bundle.user),
         )
 
-        digests = self._build_story_digests(candidates)
+        digests = self._build_story_digests(selected_items, story_tool_map)
         timestamp = datetime.utcnow()
-        self._tool_usage.append("compose_markdown")
-        self._tool_usage.append("validate_markdown")
+        self._register_global_tools(global_tool_sequence)
         report_path = self._report_writer.write(
             output_dir,
             decision_context,
@@ -142,7 +172,14 @@ class Workflow:
             tool_usage=self._tool_usage,
             timestamp=timestamp,
         )
-        self._write_decision_log(output_dir, decision_context, digests, timestamp)
+        self._write_decision_log(
+            output_dir,
+            decision_context,
+            digests,
+            timestamp,
+            omitted=plan.omitted_story_reasons,
+            candidates=candidate_lookup,
+        )
         LOGGER.info("Report written to %s", report_path)
         return report_path
 
@@ -158,21 +195,49 @@ class Workflow:
             return []
         return items
 
-    def _build_story_digests(self, items: Iterable[HackerNewsItem]) -> List[StoryDigest]:
+    def _build_story_digests(
+        self,
+        items: Iterable[HackerNewsItem],
+        story_tool_map: Dict[int, Set[str]],
+    ) -> List[StoryDigest]:
         digests: List[StoryDigest] = []
         for item in items:
-            digest = self._build_digest(item)
+            enabled_tools = story_tool_map.get(item.id)
+            digest = self._build_digest(item, enabled_tools)
             digests.append(digest)
         LOGGER.debug("Collected %s stories for report", len(digests))
         return digests
 
-    def _build_digest(self, item: HackerNewsItem) -> StoryDigest:
+    def _register_global_tools(self, sequence: Sequence[str]) -> None:
+        valid = {"compose_markdown", "validate_markdown"}
+        ordered: List[str] = []
+        seen: Set[str] = set()
+        for tool in sequence:
+            if tool in valid and tool not in seen:
+                ordered.append(tool)
+                seen.add(tool)
+        if not ordered:
+            ordered = ["compose_markdown", "validate_markdown"]
+        for tool in ordered:
+            self._tool_usage.append(tool)
+
+    def _build_digest(
+        self,
+        item: HackerNewsItem,
+        enabled_tools: Optional[Set[str]] = None,
+    ) -> StoryDigest:
         discussion_url = item.discussion_url
         article_url = item.url or discussion_url
 
         content: Optional[ArticleContent] = None
         discussion: Optional[StoryDiscussion] = None
-        if self.settings.output.include_raw_html and self._content_fetcher is not None:
+        tool_flags = set(enabled_tools) if enabled_tools is not None else set(self._default_story_tools)
+
+        if (
+            "fetch_content" in tool_flags
+            and self.settings.output.include_raw_html
+            and self._content_fetcher is not None
+        ):
             try:
                 self._tool_usage.append("fetch_content")
                 retrieved = self._content_fetcher.fetch(article_url)
@@ -203,7 +268,7 @@ class Workflow:
                     source_url=retrieved.url,
                     text=retrieved.text,
                     html=retrieved.html,
-                    summary=retrieved.summary,
+                    summary=self._sanitize_text(retrieved.summary),
                     metadata=metadata,
                     media=media_assets,
                 )
@@ -211,7 +276,11 @@ class Workflow:
             except FetchContentError as exc:  # pragma: no cover - network failures
                 LOGGER.warning("Unable to fetch article content (%s): %s", article_url, exc)
 
-        if self.settings.agent.enable_comments and self._comments_fetcher is not None:
+        if (
+            "fetch_comments" in tool_flags
+            and self.settings.agent.enable_comments
+            and self._comments_fetcher is not None
+        ):
             try:
                 self._tool_usage.append("fetch_comments")
                 thread = self._comments_fetcher.fetch_thread(
@@ -227,14 +296,41 @@ class Workflow:
                 for highlight in thread.highlights:
                     highlights.append(
                         DiscussionHighlight(
+                            comment_id=highlight.id,
                             author=highlight.author,
                             score=highlight.score,
                             depth=highlight.depth,
                             url=highlight.url,
                             text=highlight.text,
                             created_at=highlight.created_at,
+                            reply_count=getattr(highlight, "reply_count", 0),
                         )
                     )
+                if (
+                    "summarise_comments" in tool_flags
+                    and highlights
+                    and self._summariser is not None
+                ):
+                    try:
+                        self._tool_usage.append("summarise_comments")
+                        labelled = self._summariser.summarise_comment_highlights(
+                            story_title=item.title,
+                            highlights=highlights,
+                        )
+                    except SummaryError as exc:  # pragma: no cover - network failures
+                        LOGGER.warning(
+                            "Failed to label discussion highlights for %s (%s): %s",
+                            item.id,
+                            item.title,
+                            exc,
+                        )
+                    else:
+                        by_id = {entry.comment_id: entry for entry in labelled}
+                        for highlight in highlights:
+                            matched = by_id.get(highlight.comment_id)
+                            if matched:
+                                highlight.summary = matched.summary
+                                highlight.tags = matched.tags
                 discussion = StoryDiscussion(
                     total_comments=thread.total_count,
                     harvested=thread.harvested_count,
@@ -261,7 +357,7 @@ class Workflow:
             discussion=discussion,
         )
 
-        if self._summariser is not None:
+        if "summarise_article" in tool_flags and self._summariser is not None:
             try:
                 self._tool_usage.append("summarise_article")
                 result = self._summariser.summarise(metadata, content, discussion)
@@ -370,6 +466,14 @@ class Workflow:
                     inputs={"stories": "selected_by_agent"},
                 )
             )
+            if self.settings.agent.enable_comments:
+                planned.append(
+                    PlannedToolCall(
+                        name="summarise_comments",
+                        description="Label standout discussion highlights with short takeaways and tags.",
+                        inputs={"stories": "selected_by_agent"},
+                    )
+                )
         planned.append(
             PlannedToolCall(
                 name="compose_markdown",
@@ -388,6 +492,69 @@ class Workflow:
             )
         )
         return planned
+
+    def _prepare_execution_targets(
+        self,
+        plan: AgentPlan,
+        candidates: Sequence[HackerNewsItem],
+    ) -> tuple[List[HackerNewsItem], Dict[int, Set[str]], List[str]]:
+        candidate_by_id = {item.id: item for item in candidates}
+        selected_items: List[HackerNewsItem] = []
+        seen: Set[int] = set()
+        for story_id in plan.selected_story_ids:
+            item = candidate_by_id.get(story_id)
+            if item is None or story_id in seen:
+                continue
+            selected_items.append(item)
+            seen.add(story_id)
+
+        if not selected_items:
+            selected_items = list(candidates[: self.settings.agent.max_items])
+
+        story_ids = [item.id for item in selected_items]
+        story_tool_map: Dict[int, Set[str]] = {}
+        per_story_tools = {
+            "fetch_content",
+            "fetch_comments",
+            "summarise_article",
+            "summarise_comments",
+        }
+        for step in plan.tool_steps:
+            if step.tool not in per_story_tools:
+                continue
+            raw_ids = None
+            if isinstance(step.arguments, dict):
+                raw_ids = step.arguments.get("story_ids")
+            resolved_ids = self._normalise_story_ids(raw_ids, story_ids)
+            for story_id in resolved_ids:
+                if story_id not in story_ids:
+                    continue
+                story_tool_map.setdefault(story_id, set()).add(step.tool)
+
+        global_sequence = [
+            step.tool
+            for step in plan.tool_steps
+            if step.tool in {"compose_markdown", "validate_markdown"}
+        ]
+        return selected_items, story_tool_map, global_sequence
+
+    @staticmethod
+    def _normalise_story_ids(raw_ids: object, fallback_ids: Sequence[int]) -> List[int]:
+        if isinstance(raw_ids, list):
+            resolved: List[int] = []
+            seen: Set[int] = set()
+            for value in raw_ids:
+                try:
+                    story_id = int(value)
+                except (TypeError, ValueError):
+                    continue
+                if story_id in seen:
+                    continue
+                resolved.append(story_id)
+                seen.add(story_id)
+            if resolved:
+                return resolved
+        return list(fallback_ids)
 
     def _write_dry_run_preview(
         self,
@@ -436,11 +603,12 @@ class Workflow:
         context: DecisionContext,
         digests: Iterable[StoryDigest],
         timestamp: datetime,
+        *,
+        omitted: Dict[int, str] | None = None,
+        candidates: Dict[int, HackerNewsItem] | None = None,
     ) -> None:
         entries: List[DecisionRecord] = []
         for digest in digests:
-            discussion = digest.discussion
-            heat = discussion.heat_score if discussion else 0.0
             reference_count = len(digest.content.references) if digest.content else 0
             entries.append(
                 DecisionRecord(
@@ -449,11 +617,27 @@ class Workflow:
                     included=True,
                     reason="selected",
                     score=digest.metadata.score,
-                    comment_heat=heat,
                     timestamp=timestamp,
                     references=reference_count,
                 )
             )
+
+        if omitted:
+            for story_id, reason in omitted.items():
+                item = candidates.get(story_id) if candidates else None
+                title = item.title if item else f"Story {story_id}"
+                score = item.score if item else 0
+                entries.append(
+                    DecisionRecord(
+                        story_id=story_id,
+                        title=title,
+                        included=False,
+                        reason=reason,
+                        score=score,
+                        timestamp=timestamp,
+                        references=0,
+                    )
+                )
 
         if not entries:
             return
@@ -469,7 +653,6 @@ class Workflow:
                             "included": entry.included,
                             "reason": entry.reason,
                             "score": entry.score,
-                            "comment_heat": entry.comment_heat,
                             "timestamp": entry.timestamp.isoformat(),
                             "references": entry.references,
                         }
@@ -525,8 +708,8 @@ class Workflow:
             references.append(
                 ReferenceMaterial(
                     url=fetched.url,
-                    title=metadata.title if metadata else None,
-                    summary=fetched.summary,
+                    title=self._sanitize_text(metadata.title) if metadata else None,
+                    summary=self._sanitize_text(fetched.summary),
                     site_name=metadata.site_name if metadata else None,
                     word_count=metadata.word_count if metadata else None,
                     reading_time_minutes=metadata.reading_time_minutes if metadata else None,
@@ -534,3 +717,21 @@ class Workflow:
             )
 
         content.references = references
+
+    @staticmethod
+    def _sanitize_text(value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            value = str(value)
+        if not value.strip():
+            return None
+        cleaned_chars: list[str] = []
+        for char in value:
+            if (char.isprintable() and char not in {"\x0b", "\x0c"}) or char in "\n\r\t ":
+                cleaned_chars.append(char)
+            else:
+                cleaned_chars.append(" ")
+        cleaned = "".join(cleaned_chars)
+        cleaned = re.sub(r"\s+", " ", cleaned).strip()
+        return cleaned or None

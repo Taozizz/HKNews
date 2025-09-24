@@ -95,7 +95,7 @@ def _handle_decisions(args: argparse.Namespace) -> int:
     for entry in sorted(entries, key=lambda item: item.timestamp, reverse=True)[: args.limit]:
         print(
             f"[{entry.timestamp.isoformat()}] #{entry.story_id} {entry.title}"
-            f" | score={entry.score} heat={entry.comment_heat} refs={entry.references}"
+            f" | score={entry.score} refs={entry.references}"
         )
         print(f"  included={entry.included} reason={entry.reason}")
 

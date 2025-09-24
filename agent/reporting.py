@@ -134,9 +134,20 @@ class DefaultMarkdownComposer(MarkdownComposer):
                     lines.append("")
                     lines.append("Notable viewpoints:")
                     for highlight in discussion.highlights[:3]:
+                        primary = highlight.summary or highlight.text
                         lines.append(
-                            f"- ({highlight.score}★ {highlight.author}) {highlight.text}"
+                            f"- ({highlight.score}★ {highlight.author}) {primary}"
                         )
+                        if highlight.tags:
+                            lines.append(
+                                "  Tags: " + ", ".join(highlight.tags)
+                            )
+                        if highlight.summary and highlight.text:
+                            lines.append(f"  Original: {highlight.text}")
+                        if highlight.reply_count:
+                            lines.append(
+                                f"  Replies: {highlight.reply_count}"
+                            )
                         lines.append(f"  Link: {highlight.url}")
 
             lines.append("")

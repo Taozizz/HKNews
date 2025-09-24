@@ -30,6 +30,7 @@ dist/
 reports/*.md
 reports/*.html
 reports/*.json
+reports/*.jsonl
 logs/
 configs/settings.local.yaml
 

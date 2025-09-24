@@ -16,7 +16,6 @@ class DecisionEntry:
     included: bool
     reason: str
     score: int
-    comment_heat: float
     references: int
     timestamp: datetime
 
@@ -29,7 +28,6 @@ def parse_decision_line(line: str) -> DecisionEntry:
         included=bool(payload.get("included", False)),
         reason=str(payload.get("reason") or ""),
         score=int(payload.get("score") or 0),
-        comment_heat=float(payload.get("comment_heat") or 0.0),
         references=int(payload.get("references") or 0),
         timestamp=datetime.fromisoformat(str(payload.get("timestamp"))),
     )

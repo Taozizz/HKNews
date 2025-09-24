@@ -60,6 +60,14 @@ class SummaryConfig(BaseModel):
     insight_count: int = Field(3, ge=0)
 
 
+class PlannerConfig(BaseModel):
+    enabled: bool = True
+    model: str = Field("deepseek-reasoner", min_length=1)
+    max_tokens: int = Field(2048, ge=256)
+    temperature: float = Field(0.0, ge=0.0, le=2.0)
+    allow_unavailable_tools: bool = False
+
+
 class CredentialsConfig(BaseModel):
     deepseek_api_key: Optional[str] = None
     deepseek_base_url: Optional[str] = None
@@ -71,6 +79,7 @@ class AppSettings(BaseModel):
     output: OutputConfig = OutputConfig()
     comments: CommentsConfig = CommentsConfig()
     summary: SummaryConfig = SummaryConfig()
+    planner: PlannerConfig = PlannerConfig()
     credentials: CredentialsConfig = CredentialsConfig()
 
 

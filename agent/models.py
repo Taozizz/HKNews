@@ -102,12 +102,16 @@ class DecisionContext:
 class DiscussionHighlight:
     """Summarised discussion snippet extracted from comments."""
 
+    comment_id: int
     author: str
     score: int
     depth: int
     url: str
     text: str
     created_at: datetime
+    reply_count: int = 0
+    summary: Optional[str] = None
+    tags: List[str] = field(default_factory=list)
 
 
 @dataclass
@@ -129,7 +133,6 @@ class DecisionRecord:
     included: bool
     reason: str
     score: int
-    comment_heat: float
     timestamp: datetime
     references: int = 0
 
@@ -141,3 +144,23 @@ class PlannedToolCall:
     name: str
     description: str
     inputs: Dict[str, object] = field(default_factory=dict)
+
+
+@dataclass
+class AgentToolStep:
+    """LLM-planned tool invocation with rationale and arguments."""
+
+    tool: str
+    arguments: Dict[str, object] = field(default_factory=dict)
+    rationale: Optional[str] = None
+
+
+@dataclass
+class AgentPlan:
+    """Represents the execution plan returned by the planner."""
+
+    selected_story_ids: List[int] = field(default_factory=list)
+    tool_steps: List[AgentToolStep] = field(default_factory=list)
+    omitted_story_reasons: Dict[int, str] = field(default_factory=dict)
+    notes: Optional[str] = None
+    raw_response: Optional[str] = None

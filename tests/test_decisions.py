@@ -16,7 +16,6 @@ def test_parse_decision_line_roundtrip():
             "included": True,
             "reason": "selected",
             "score": 250,
-            "comment_heat": 512.5,
             "references": 2,
             "timestamp": now,
         }
@@ -25,7 +24,6 @@ def test_parse_decision_line_roundtrip():
     assert entry.story_id == 123
     assert entry.title == "Sample"
     assert entry.included is True
-    assert entry.comment_heat == 512.5
     assert entry.references == 2
 
 
@@ -34,8 +32,8 @@ def test_read_decision_log(tmp_path: Path):
     log_path.write_text(
         '\n'.join(
             [
-                '{"story_id":1,"title":"A","included":true,"reason":"selected","score":100,"comment_heat":12.5,"references":1,"timestamp":"2024-03-01T00:00:00"}',
-                '{"story_id":2,"title":"B","included":false,"reason":"skipped","score":80,"comment_heat":0.0,"references":0,"timestamp":"2024-03-01T01:00:00"}',
+                '{"story_id":1,"title":"A","included":true,"reason":"selected","score":100,"references":1,"timestamp":"2024-03-01T00:00:00"}',
+                '{"story_id":2,"title":"B","included":false,"reason":"skipped","score":80,"references":0,"timestamp":"2024-03-01T01:00:00"}',
             ]
         ),
         encoding="utf-8",

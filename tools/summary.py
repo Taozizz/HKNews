@@ -5,9 +5,14 @@ from __future__ import annotations
 import json
 import logging
 from dataclasses import dataclass
-from typing import List, Optional
+from typing import List, Optional, Sequence
 
-from agent.models import ArticleContent, StoryDiscussion, StoryMetadata
+from agent.models import (
+    ArticleContent,
+    DiscussionHighlight,
+    StoryDiscussion,
+    StoryMetadata,
+)
 
 LOGGER = logging.getLogger("hknews.tools.summary")
 
@@ -27,6 +32,15 @@ class SummaryResult:
 
     summary: str
     insights: List[str]
+
+
+@dataclass
+class HighlightSummary:
+    """Summarised viewpoint metadata for a Hacker News comment."""
+
+    comment_id: int
+    summary: str
+    tags: List[str]
 
 
 class DeepSeekSummarizer:
@@ -106,6 +120,102 @@ class DeepSeekSummarizer:
 
         summary, insights = self._parse_response(content_text)
         return SummaryResult(summary=summary, insights=insights)
+
+    def summarise_comment_highlights(
+        self,
+        *,
+        story_title: str,
+        highlights: Sequence[DiscussionHighlight],
+    ) -> List[HighlightSummary]:
+        """Produce concise summaries/tags for individual comment highlights."""
+
+        if not highlights:
+            return []
+
+        payload = {
+            "story_title": story_title,
+            "highlights": [
+                {
+                    "id": highlight.comment_id,
+                    "author": highlight.author,
+                    "score": highlight.score,
+                    "depth": highlight.depth,
+                    "reply_count": highlight.reply_count,
+                    "text": highlight.text,
+                }
+                for highlight in highlights
+            ],
+        }
+
+        try:
+            response = self._client.chat.completions.create(
+                model=self._model,
+                temperature=min(self._temperature + 0.2, 1.0),
+                max_tokens=self._max_tokens,
+                timeout=self._timeout,
+                response_format={"type": "json_object"},
+                messages=[
+                    {
+                        "role": "system",
+                        "content": (
+                            "You analyse Hacker News comment highlights. "
+                            "For each comment provide a one sentence summary capturing the viewpoint "
+                            "(<=25 words) and optional short tags (1-3). Return JSON as "
+                            "{\"highlights\": [{\"id\": int, \"summary\": string, \"tags\": [strings]}]}. "
+                            "Tags may be empty when no clear label exists."
+                        ),
+                    },
+                    {
+                        "role": "user",
+                        "content": json.dumps(payload, ensure_ascii=False),
+                    },
+                ],
+            )
+        except Exception as exc:  # pragma: no cover - network errors
+            raise SummaryError(f"DeepSeek highlight labelling failed: {exc}") from exc
+
+        try:
+            content_text = response.choices[0].message.content or ""
+        except (AttributeError, IndexError) as exc:  # pragma: no cover
+            raise SummaryError("Unexpected response format from highlight labelling") from exc
+
+        if not content_text.strip():
+            raise SummaryError("DeepSeek returned empty highlight annotations")
+
+        LOGGER.debug("Highlight annotation raw response: %s", content_text)
+
+        try:
+            parsed = json.loads(content_text)
+        except json.JSONDecodeError as exc:
+            raise SummaryError("Highlight annotation payload was not valid JSON") from exc
+
+        entries = parsed.get("highlights") if isinstance(parsed, dict) else parsed
+        if not isinstance(entries, list):
+            raise SummaryError("Highlight annotation JSON missing 'highlights' list")
+
+        results: List[HighlightSummary] = []
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            try:
+                comment_id = int(entry.get("id"))
+            except (TypeError, ValueError):
+                continue
+            summary_text = str(entry.get("summary") or "").strip()
+            tags_raw = entry.get("tags") or []
+            tags: List[str] = []
+            if isinstance(tags_raw, list):
+                for tag in tags_raw:
+                    tag_str = str(tag).strip()
+                    if tag_str:
+                        tags.append(tag_str)
+            if not summary_text:
+                continue
+            results.append(
+                HighlightSummary(comment_id=comment_id, summary=summary_text, tags=tags)
+            )
+
+        return results
 
     def _build_prompt(
         self,
