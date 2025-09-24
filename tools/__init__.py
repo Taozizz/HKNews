@@ -3,6 +3,7 @@
 from .fetch_content import (
     DocumentMetadata,
     FetchedContent,
+    FetchedMedia,
     FetchContent,
     FetchContentError,
 )
@@ -14,6 +15,7 @@ __all__ = [
     "FetchContentError",
     "FetchedContent",
     "DocumentMetadata",
+    "FetchedMedia",
     "FetchHackerNews",
     "FetchHackerNewsError",
     "HackerNewsItem",

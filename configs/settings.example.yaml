@@ -13,7 +13,9 @@
   },
   "output": {
     "reports_dir": "reports",
-    "include_raw_html": false
+    "include_raw_html": false,
+    "max_media_items": 2,
+    "enforce_structure": true
   },
   "summary": {
     "enabled": true,

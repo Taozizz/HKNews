@@ -11,7 +11,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from tools.fetch_content import DocumentMetadata
+from tools.fetch_content import DocumentMetadata, FetchedMedia
 from tools.fetch_hacker_news import HackerNewsItem
 from tools.summary import SummaryResult
 
@@ -63,7 +63,22 @@ def stub_fetch_tools(monkeypatch):
                     published_at=datetime(2024, 3, 1, 0, 0, tzinfo=timezone.utc),
                     site_name="Example",
                     word_count=5,
+                    reading_time_minutes=1,
                 ),
+                media=[
+                    FetchedMedia(
+                        kind="image",
+                        source="https://example.com/preview.png",
+                        caption="Architecture diagram",
+                    ),
+                    FetchedMedia(
+                        kind="code",
+                        source="",
+                        caption="Bootstrap script",
+                        language="python",
+                        text="print('hello world')",
+                    ),
+                ],
             )
 
     monkeypatch.setattr("agent.workflow.FetchHackerNews", StubFetchHackerNews)

@@ -32,6 +32,7 @@ class ArticleContent:
     html: Optional[str] = None
     summary: Optional[str] = None
     metadata: Optional["ContentMetadata"] = None
+    media: List["MediaAsset"] = field(default_factory=list)
 
 
 @dataclass
@@ -44,6 +45,18 @@ class ContentMetadata:
     published_at: Optional[datetime] = None
     site_name: Optional[str] = None
     word_count: Optional[int] = None
+    reading_time_minutes: Optional[int] = None
+
+
+@dataclass
+class MediaAsset:
+    """Represents media artefacts extracted from article content."""
+
+    kind: str
+    source: str
+    caption: Optional[str] = None
+    language: Optional[str] = None
+    text: Optional[str] = None
 
 
 @dataclass
@@ -67,6 +80,8 @@ class DecisionContext:
     already_covered_ids: List[int] = field(default_factory=list)
     notes: Optional[str] = None
     tool_catalogue: List[str] = field(default_factory=list)
+    media_budget: int = 0
+    structure_validation: bool = True
 
 
 @dataclass
@@ -76,4 +91,3 @@ class PlannedToolCall:
     name: str
     description: str
     inputs: Dict[str, object] = field(default_factory=dict)
-

@@ -14,6 +14,7 @@ from .models import (
     ArticleContent,
     ContentMetadata,
     DecisionContext,
+    MediaAsset,
     PlannedToolCall,
     StoryDigest,
     StoryMetadata,
@@ -113,6 +114,7 @@ class Workflow:
         digests = self._build_story_digests(candidates)
         timestamp = datetime.utcnow()
         self._tool_usage.append("compose_markdown")
+        self._tool_usage.append("validate_markdown")
         report_path = self._report_writer.write(
             output_dir,
             decision_context,
@@ -162,6 +164,18 @@ class Workflow:
                         published_at=fetched.published_at,
                         site_name=fetched.site_name,
                         word_count=fetched.word_count,
+                        reading_time_minutes=fetched.reading_time_minutes,
+                    )
+                media_assets: List[MediaAsset] = []
+                for asset in getattr(retrieved, "media", []) or []:
+                    media_assets.append(
+                        MediaAsset(
+                            kind=asset.kind,
+                            source=asset.source,
+                            caption=asset.caption,
+                            language=asset.language,
+                            text=asset.text,
+                        )
                     )
                 content = ArticleContent(
                     source_url=retrieved.url,
@@ -169,6 +183,7 @@ class Workflow:
                     html=retrieved.html,
                     summary=retrieved.summary,
                     metadata=metadata,
+                    media=media_assets,
                 )
             except FetchContentError as exc:  # pragma: no cover - network failures
                 LOGGER.warning("Unable to fetch article content (%s): %s", article_url, exc)
@@ -218,6 +233,12 @@ class Workflow:
             history=history,
             already_covered_ids=covered_ids,
             tool_catalogue=list(TOOL_CATALOGUE.keys()),
+            media_budget=(
+                self.settings.output.max_media_items
+                if self.settings.output.include_raw_html
+                else 0
+            ),
+            structure_validation=self.settings.output.enforce_structure,
         )
         return context
 
@@ -293,6 +314,13 @@ class Workflow:
                 },
             )
         )
+        planned.append(
+            PlannedToolCall(
+                name="validate_markdown",
+                description="Check heading structure and readability; rollback to plain digest if invalid.",
+                inputs={"enforce_structure": self.settings.output.enforce_structure},
+            )
+        )
         return planned
 
     def _write_dry_run_preview(
@@ -310,12 +338,15 @@ class Workflow:
                 "history": context.history,
                 "already_covered_ids": context.already_covered_ids,
                 "tool_catalogue": context.tool_catalogue,
+                "media_budget": context.media_budget,
+                "structure_validation": context.structure_validation,
             },
             "planned_tools": [asdict(tool) for tool in planned_tools],
             "output_constraints": {
                 "reports_dir": str(output_dir),
                 "filename_template": self._report_writer._constraints.filename_template,
                 "header_title": self._report_writer._constraints.header_title,
+                "max_media_items": self.settings.output.max_media_items,
             },
         }
         prompt_bundle = build_prompt_bundle(context, [])

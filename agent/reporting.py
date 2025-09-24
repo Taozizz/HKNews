@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import json
+import logging
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Iterable, Sequence
 
-from .models import DecisionContext, StoryDigest
+from .models import DecisionContext, MediaAsset, StoryDigest
+
+LOGGER = logging.getLogger("hknews.reporting")
 
 
 @dataclass(frozen=True)
@@ -23,6 +26,9 @@ class MarkdownComposer:
     """Interface responsible for producing Markdown body content."""
 
     def compose(self, context: DecisionContext, digests: Sequence[StoryDigest]) -> str:
+        raise NotImplementedError
+
+    def compose_fallback(self, context: DecisionContext, digests: Sequence[StoryDigest]) -> str:
         raise NotImplementedError
 
 
@@ -81,6 +87,10 @@ class DefaultMarkdownComposer(MarkdownComposer):
                     details.append(f"Approx. words: {meta_section.word_count}")
                 if meta_section.site_name:
                     details.append(f"Source: {meta_section.site_name}")
+                if meta_section.reading_time_minutes:
+                    details.append(
+                        f"Read time: {meta_section.reading_time_minutes} min"
+                    )
                 if details:
                     lines.append("")
                     lines.append("Content metadata: " + "; ".join(details))
@@ -90,12 +100,52 @@ class DefaultMarkdownComposer(MarkdownComposer):
                 lines.append("Article snapshot:")
                 lines.append(content.summary.strip())
 
+            if content and content.media and context.media_budget > 0:
+                lines.append("")
+                lines.append("Media highlights:")
+                for asset in content.media[: context.media_budget]:
+                    lines.extend(self._format_media_asset(asset))
+
             lines.append("")
 
         lines.append(
             "---\nGenerated autonomously; adjust agent prompts or filters to evolve the briefing."
         )
         return "\n".join(lines).strip() + "\n"
+
+    def compose_fallback(self, context: DecisionContext, digests: Sequence[StoryDigest]) -> str:
+        run_date = context.run_at.date().isoformat()
+        lines: list[str] = [f"# HKNews Daily Digest — {run_date}", ""]
+
+        if not digests:
+            lines.append("No qualifying stories were selected today.")
+            return "\n".join(lines).strip() + "\n"
+
+        sorted_digests = sorted(digests, key=lambda item: item.metadata.score, reverse=True)
+        for digest in sorted_digests:
+            meta = digest.metadata
+            lines.append(f"## {meta.title}")
+            lines.append(
+                f"Score {meta.score} · Comments {meta.comment_count} · Rank {meta.rank}"
+            )
+            lines.append(f"Link: {meta.url}")
+            lines.append("")
+
+        lines.append("Report structure rolled back due to validation issues.")
+        return "\n".join(lines).strip() + "\n"
+
+    @staticmethod
+    def _format_media_asset(asset: MediaAsset) -> list[str]:
+        if asset.kind == "image":
+            caption = asset.caption or "Image"
+            return [f"- Image: {caption} ({asset.source})"]
+        if asset.kind == "code":
+            language = asset.language or "text"
+            snippet = asset.text or ""
+            formatted = [f"- Code sample ({language}):", f"```{language}", snippet, "```"]
+            return formatted
+        caption = asset.caption or asset.text or asset.source
+        return [f"- {asset.kind.title()}: {caption}"]
 
 
 class MarkdownReportWriter:
@@ -124,6 +174,29 @@ class MarkdownReportWriter:
         output_dir.mkdir(parents=True, exist_ok=True)
         digest_list = list(digests)
         body = self._composer.compose(context, digest_list)
+        validation = self._validate_markdown(body, context)
+
+        if context.structure_validation and not validation["structure_ok"]:
+            LOGGER.warning("Markdown validation failed; applying fallback composer.")
+            body = self._composer.compose_fallback(context, digest_list)
+            validation = self._validate_markdown(body, context)
+            validation["rolled_back"] = True
+        else:
+            validation["rolled_back"] = False
+
+        if not validation["within_budget"]:
+            LOGGER.warning(
+                "Markdown body exceeds word budget (words=%s, budget=%s).",
+                validation["word_count"],
+                context.length_budget_words,
+            )
+
+        media_used = sum(
+            min(len(digest.content.media), context.media_budget)
+            if digest.content and digest.content.media
+            else 0
+            for digest in digest_list
+        )
 
         front_matter = {
             "title": self._constraints.header_title,
@@ -131,6 +204,9 @@ class MarkdownReportWriter:
             "word_budget": context.length_budget_words,
             "tools_used": list(tool_usage),
             "story_ids": [digest.metadata.id for digest in digest_list],
+            "media_budget": context.media_budget,
+            "media_used": media_used,
+            "validation": validation,
         }
 
         lines = ["---"]
@@ -146,3 +222,45 @@ class MarkdownReportWriter:
         path = output_dir / filename
         path.write_text("\n".join(lines), encoding="utf-8")
         return path
+
+    def _validate_markdown(self, body: str, context: DecisionContext) -> dict[str, object]:
+        lines = body.splitlines()
+        issues: list[str] = []
+        structure_ok = True
+        last_heading_level = 0
+
+        if context.structure_validation:
+            heading_found = False
+            for line in lines:
+                if not line.strip().startswith("#"):
+                    continue
+                heading_found = True
+                hashes = len(line) - len(line.lstrip("#"))
+                if hashes <= 0 or (len(line) > hashes and line[hashes] != " "):
+                    structure_ok = False
+                    issues.append(f"Malformed heading: '{line}'")
+                    break
+                if last_heading_level and hashes - last_heading_level > 1:
+                    structure_ok = False
+                    issues.append(
+                        f"Heading level jumps from {last_heading_level} to {hashes}"
+                    )
+                    break
+                last_heading_level = hashes
+            if not heading_found:
+                structure_ok = False
+                issues.append("No headings detected in Markdown body.")
+
+        word_count = len(body.split())
+        within_budget = word_count <= context.length_budget_words
+        if not within_budget:
+            issues.append(
+                "Word count exceeds configured budget"
+            )
+
+        return {
+            "structure_ok": structure_ok or not context.structure_validation,
+            "within_budget": within_budget,
+            "word_count": word_count,
+            "issues": issues,
+        }

@@ -7,6 +7,8 @@ import time
 from dataclasses import dataclass
 from datetime import datetime
 from email.utils import parsedate_to_datetime
+import math
+from typing import List
 
 import httpx
 from bs4 import BeautifulSoup
@@ -28,6 +30,18 @@ class FetchedContent:
     text: str
     summary: str
     metadata: "DocumentMetadata"
+    media: List["FetchedMedia"]
+
+
+@dataclass
+class FetchedMedia:
+    """Extracted media artefact such as an image or code block."""
+
+    kind: str
+    source: str
+    caption: str | None = None
+    language: str | None = None
+    text: str | None = None
 
 
 @dataclass
@@ -40,6 +54,7 @@ class DocumentMetadata:
     published_at: datetime | None = None
     site_name: str | None = None
     word_count: int | None = None
+    reading_time_minutes: int | None = None
 
 
 class FetchContent:
@@ -78,10 +93,12 @@ class FetchContent:
                     response = client.get(url)
                     response.raise_for_status()
                     html_body = response.text
-                    extracted_text, metadata = self._extract_text_and_metadata(html_body)
+                    extracted_text, metadata, media_assets = self._extract_text_and_metadata(html_body)
                     summary = self._build_summary(extracted_text)
                     if metadata.word_count is None and extracted_text:
                         metadata.word_count = len(extracted_text.split())
+                    if metadata.word_count:
+                        metadata.reading_time_minutes = max(1, math.ceil(metadata.word_count / 200))
                     if len(extracted_text) > self.MAX_TEXT_LENGTH:
                         truncated = extracted_text[: self.MAX_TEXT_LENGTH].rsplit(" ", 1)[0]
                         extracted_text = truncated + " ..."
@@ -92,6 +109,7 @@ class FetchContent:
                         text=extracted_text,
                         summary=summary,
                         metadata=metadata,
+                        media=media_assets,
                     )
             except (httpx.RequestError, httpx.HTTPStatusError) as exc:  # pragma: no cover - network errors
                 last_error = exc
@@ -110,8 +128,8 @@ class FetchContent:
         raise FetchContentError(f"Failed to fetch content from {url}") from last_error
 
     @staticmethod
-    def _extract_text_and_metadata(html_body: str) -> tuple[str, DocumentMetadata]:
-        """Convert raw HTML to cleaned text while collecting metadata."""
+    def _extract_text_and_metadata(html_body: str) -> tuple[str, DocumentMetadata, List["FetchedMedia"]]:
+        """Convert raw HTML to cleaned text while collecting metadata and media."""
 
         soup = BeautifulSoup(html_body, "html.parser")
 
@@ -156,7 +174,9 @@ class FetchContent:
             site_name=FetchContent._first_meta(soup, ["og:site_name", "application-name"]),
         )
 
-        return text, metadata
+        media_assets = FetchContent._extract_media(soup)
+
+        return text, metadata, media_assets
 
     @staticmethod
     def _first_meta(soup: BeautifulSoup, keys, fallback: str | None = None) -> str | None:
@@ -199,3 +219,51 @@ class FetchContent:
             return " ".join(words)
         clipped = " ".join(words[:max_words])
         return f"{clipped} ..."
+
+    @staticmethod
+    def _extract_media(soup: BeautifulSoup, limit: int = 6) -> List["FetchedMedia"]:
+        assets: List[FetchedMedia] = []
+
+        for img in soup.find_all("img"):
+            if len(assets) >= limit:
+                break
+            src = img.get("src") or ""
+            src = src.strip()
+            if not src:
+                continue
+            caption = img.get("alt") or img.get("title")
+            assets.append(
+                FetchedMedia(
+                    kind="image",
+                    source=src,
+                    caption=caption.strip() if isinstance(caption, str) else None,
+                    text=None,
+                )
+            )
+
+        for pre in soup.find_all("pre"):
+            if len(assets) >= limit:
+                break
+            code_text = pre.get_text("\n", strip=True)
+            if not code_text:
+                continue
+            language = None
+            classes = pre.get("class")
+            if isinstance(classes, list):
+                for item in classes:
+                    if item.startswith("language-"):
+                        language = item.split("-", 1)[1]
+                        break
+            assets.append(
+                FetchedMedia(
+                    kind="code",
+                    source="",
+                    caption="Code snippet",
+                    language=language,
+                    text=code_text[:1000],
+                )
+            )
+            if len(assets) >= limit:
+                break
+
+        return assets

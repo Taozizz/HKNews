@@ -30,6 +30,11 @@ flowchart TD
 - 选择是否引用图片、代码片段或表格，保持 Markdown 的可读性与信息密度。
 - 自主设计日报章节布局（如概览、重点洞察、讨论热度、延伸阅读），并在 `reports/` 下输出最终结构。
 
+## 报告约束与校验
+- 每次运行会生成带 Front Matter 的 Markdown，记录 `tools_used`、`story_ids`、`media_budget`、`validation` 等元数据，便于回放与比对。
+- `configs/settings.*` 中的 `output.max_media_items` 控制每篇文章最多展示的媒体素材数量；`output.enforce_structure` 切换结构校验。
+- 当 Markdown 结构或长度不符合约束时，工作流会回退至精简模板并在日志与 Front Matter 中标记 `rolled_back: true`。
+
 ## 环境准备
 1. 创建并激活虚拟环境：
    ```bash

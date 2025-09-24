@@ -75,6 +75,7 @@ def build_user_prompt(
         f"Run goal: {context.goal}",
         f"Run timestamp (UTC): {context.run_at.isoformat()}",
         f"Word budget: {context.length_budget_words}",
+        f"Media budget: {context.media_budget}",
         f"Recently covered digests: {history_section}",
     ]
 

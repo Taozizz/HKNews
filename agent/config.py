@@ -36,6 +36,8 @@ class NetworkConfig(BaseModel):
 class OutputConfig(BaseModel):
     reports_dir: Path = Path("reports")
     include_raw_html: bool = False
+    max_media_items: int = Field(2, ge=0, le=10)
+    enforce_structure: bool = True
 
 
 class SummaryConfig(BaseModel):
