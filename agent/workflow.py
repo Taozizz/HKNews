@@ -6,10 +6,13 @@ import json
 import logging
 from dataclasses import asdict
 from datetime import datetime
+from urllib.parse import urljoin, urlparse
 from pathlib import Path
 from typing import Iterable, List, Optional
 
 from .config import AppSettings
+from bs4 import BeautifulSoup
+
 from .models import (
     ArticleContent,
     ContentMetadata,
@@ -18,6 +21,7 @@ from .models import (
     DiscussionHighlight,
     MediaAsset,
     PlannedToolCall,
+    ReferenceMaterial,
     StoryDigest,
     StoryDiscussion,
     StoryMetadata,
@@ -203,6 +207,7 @@ class Workflow:
                     metadata=metadata,
                     media=media_assets,
                 )
+                self._populate_references(content, retrieved.html, article_url)
             except FetchContentError as exc:  # pragma: no cover - network failures
                 LOGGER.warning("Unable to fetch article content (%s): %s", article_url, exc)
 
@@ -468,3 +473,61 @@ class Workflow:
                     )
                     + "\n"
                 )
+
+    def _populate_references(
+        self,
+        content: ArticleContent,
+        html: str,
+        base_url: str,
+    ) -> None:
+        external_conf = self.settings.output.external
+        if not external_conf.enabled:
+            return
+        if not html or not self._content_fetcher:
+            return
+
+        soup = BeautifulSoup(html, "html.parser")
+        candidates: List[str] = []
+        seen: set[str] = set()
+        base_host = urlparse(base_url).netloc
+
+        for anchor in soup.find_all("a", href=True):
+            href = anchor.get("href") or ""
+            href = href.strip()
+            if not href or href.startswith("#"):
+                continue
+            absolute = urljoin(base_url, href)
+            parsed = urlparse(absolute)
+            if not parsed.scheme.startswith("http"):
+                continue
+            if parsed.netloc in {"news.ycombinator.com", base_host}:
+                continue
+            if absolute in seen:
+                continue
+            seen.add(absolute)
+            candidates.append(absolute)
+            if len(candidates) >= external_conf.max_links * 2:
+                break
+
+        references: List[ReferenceMaterial] = []
+        for link in candidates:
+            if len(references) >= external_conf.max_links:
+                break
+            try:
+                self._tool_usage.append("fetch_reference")
+                fetched = self._content_fetcher.fetch(link)
+            except FetchContentError:
+                continue
+            metadata = fetched.metadata
+            references.append(
+                ReferenceMaterial(
+                    url=fetched.url,
+                    title=metadata.title if metadata else None,
+                    summary=fetched.summary,
+                    site_name=metadata.site_name if metadata else None,
+                    word_count=metadata.word_count if metadata else None,
+                    reading_time_minutes=metadata.reading_time_minutes if metadata else None,
+                )
+            )
+
+        content.references = references

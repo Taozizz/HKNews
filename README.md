@@ -37,6 +37,7 @@ flowchart TD
 - `configs/settings.*` 中的 `output.max_media_items` 控制每篇文章最多展示的媒体素材数量；`output.enforce_structure` 切换结构校验。
 - 当 Markdown 结构或长度不符合约束时，工作流会回退至精简模板并在日志与 Front Matter 中标记 `rolled_back: true`。
 - 运行结束会追记 `decision-log.jsonl`，记录每篇上榜故事的得分与评论热度，支撑后续复盘与跳过策略。
+- `output.external.max_links` 控制自动抓取的参考外链数量，若开启 `include_raw_html` 会解析正文中的外部链接并生成简要摘要。
 
 ## 环境准备
 1. 创建并激活虚拟环境：

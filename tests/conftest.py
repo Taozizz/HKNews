@@ -51,10 +51,31 @@ def stub_fetch_tools(monkeypatch):
             pass
 
         def fetch(self, url: str):
+            if "reference" in url:
+                return SimpleNamespace(
+                    url=url,
+                    status_code=200,
+                    html="<html><body><p>Reference body</p></body></html>",
+                    text="Reference body extracted for testing.",
+                    summary="Reference summary snippet.",
+                    metadata=DocumentMetadata(
+                        title="Reference Article",
+                        description="Extra context",
+                        author="Ref Author",
+                        published_at=datetime(2024, 3, 1, 2, 0, tzinfo=timezone.utc),
+                        site_name="RefSite",
+                        word_count=350,
+                        reading_time_minutes=2,
+                    ),
+                    media=[],
+                )
             return SimpleNamespace(
                 url=url,
                 status_code=200,
-                html="<html><body><article><p>Content preview</p></article></body></html>",
+                html=(
+                    "<html><body><article><p>Content preview</p>"
+                    "<a href='https://references.dev/article'>Ref</a></article></body></html>"
+                ),
                 text="Content preview extracted for testing.",
                 summary="Short summary of the fetched content.",
                 metadata=DocumentMetadata(

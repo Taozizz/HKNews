@@ -33,6 +33,7 @@ class ArticleContent:
     summary: Optional[str] = None
     metadata: Optional["ContentMetadata"] = None
     media: List["MediaAsset"] = field(default_factory=list)
+    references: List["ReferenceMaterial"] = field(default_factory=list)
 
 
 @dataclass
@@ -57,6 +58,18 @@ class MediaAsset:
     caption: Optional[str] = None
     language: Optional[str] = None
     text: Optional[str] = None
+
+
+@dataclass
+class ReferenceMaterial:
+    """Represents a secondary link fetched for additional context."""
+
+    url: str
+    title: Optional[str]
+    summary: Optional[str]
+    site_name: Optional[str]
+    word_count: Optional[int]
+    reading_time_minutes: Optional[int]
 
 
 @dataclass

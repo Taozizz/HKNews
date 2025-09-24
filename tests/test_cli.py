@@ -126,6 +126,7 @@ def test_cli_includes_content_metadata_when_enabled(tmp_path):
     tools_used = json.loads(front_matter["tools_used"])
     assert "fetch_content" in tools_used
     assert "fetch_comments" in tools_used
+    assert "fetch_reference" in tools_used
     assert json.loads(front_matter["media_used"]) > 0
 
     closing_index = lines.index("---", 1)
@@ -135,6 +136,7 @@ def test_cli_includes_content_metadata_when_enabled(tmp_path):
     assert "Article snapshot:" in content
     assert "Short summary of the fetched content." in content
     assert "Media highlights:" in content
+    assert "Reference dives:" in content
     assert "Discussion heat:" in content
     assert "Notable viewpoints:" in content
 

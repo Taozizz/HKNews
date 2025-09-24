@@ -33,11 +33,17 @@ class NetworkConfig(BaseModel):
     user_agent: str = Field("HKNews-Agent/0.1", min_length=1)
 
 
+class ExternalConfig(BaseModel):
+    enabled: bool = True
+    max_links: int = Field(2, ge=0, le=5)
+
+
 class OutputConfig(BaseModel):
     reports_dir: Path = Path("reports")
     include_raw_html: bool = False
     max_media_items: int = Field(2, ge=0, le=10)
     enforce_structure: bool = True
+    external: ExternalConfig = ExternalConfig()
 
 
 class CommentsConfig(BaseModel):

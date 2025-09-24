@@ -106,6 +106,22 @@ class DefaultMarkdownComposer(MarkdownComposer):
                 for asset in content.media[: context.media_budget]:
                     lines.extend(self._format_media_asset(asset))
 
+            if content and content.references:
+                lines.append("")
+                lines.append("Reference dives:")
+                for reference in content.references:
+                    title = reference.title or reference.url
+                    lines.append(f"- {title} ({reference.url})")
+                    if reference.summary:
+                        lines.append(f"  {reference.summary}")
+                    details: list[str] = []
+                    if reference.site_name:
+                        details.append(reference.site_name)
+                    if reference.reading_time_minutes:
+                        details.append(f"~{reference.reading_time_minutes} min read")
+                    if details:
+                        lines.append("  " + " | ".join(details))
+
             discussion = digest.discussion
             if discussion:
                 lines.append("")

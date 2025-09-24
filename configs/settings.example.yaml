@@ -15,7 +15,11 @@
     "reports_dir": "reports",
     "include_raw_html": false,
     "max_media_items": 2,
-    "enforce_structure": true
+    "enforce_structure": true,
+    "external": {
+      "enabled": true,
+      "max_links": 2
+    }
   },
   "comments": {
     "max_threads": 3,
