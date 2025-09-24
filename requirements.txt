@@ -5,6 +5,7 @@ selectolax>=0.3
 tenacity>=8.2
 pydantic>=2.6
 markdownify>=0.12
+openai>=1.42
 
 # Tooling
 black>=24.3
