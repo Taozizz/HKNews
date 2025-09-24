@@ -10,6 +10,7 @@ from typing import Iterable
 
 from .config import AppSettings, load_settings
 from .workflow import Workflow
+from .decisions import read_decision_log
 
 LOGGER = logging.getLogger("hknews.agent")
 
@@ -18,7 +19,8 @@ def configure_logging(verbose: bool) -> None:
     """Initialise logging with an optional verbose mode."""
     level = logging.DEBUG if verbose else logging.INFO
     logging.basicConfig(
-        level=level,
+        # level=level,
+        level = logging.DEBUG,
         format="[%(levelname)s] %(asctime)s %(name)s: %(message)s",
     )
 
@@ -61,11 +63,43 @@ def build_parser() -> argparse.ArgumentParser:
     )
     run_parser.set_defaults(handler=_handle_run)
 
+    log_parser = subparsers.add_parser("decisions", help="Inspect decision logs")
+    log_parser.add_argument(
+        "logpath",
+        type=Path,
+        nargs="?",
+        default=Path("reports/decision-log.jsonl"),
+        help="Path to a decision log file (defaults to reports/decision-log.jsonl)",
+    )
+    log_parser.add_argument(
+        "--limit",
+        type=int,
+        default=10,
+        help="Maximum number of entries to display",
+    )
+    log_parser.set_defaults(handler=_handle_decisions)
+
     return parser
 
 
 def _handle_run(args: argparse.Namespace) -> int:
     return run_agent(args.output, args.dry_run, args.config)
+
+
+def _handle_decisions(args: argparse.Namespace) -> int:
+    entries = read_decision_log(args.logpath)
+    if not entries:
+        print("No decisions recorded.")
+        return 0
+
+    for entry in sorted(entries, key=lambda item: item.timestamp, reverse=True)[: args.limit]:
+        print(
+            f"[{entry.timestamp.isoformat()}] #{entry.story_id} {entry.title}"
+            f" | score={entry.score} heat={entry.comment_heat} refs={entry.references}"
+        )
+        print(f"  included={entry.included} reason={entry.reason}")
+
+    return 0
 
 
 def main(argv: Iterable[str] | None = None) -> int:

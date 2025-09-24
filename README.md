@@ -68,6 +68,13 @@ python -m agent.cli run
 make run
 ```
 
+### 查看决策日志
+生成日报后，可以快速浏览决策记录：
+```bash
+python -m agent.cli decisions --limit 5
+```
+该命令默认读取 `reports/decision-log.jsonl` 并按时间倒序展示得分、评论热度与参考链接数量。
+
 ## DeepSeek 摘要配置
 摘要与洞察依赖 DeepSeek 的 OpenAI 兼容接口，默认读取配置中的 `summary` 与 `credentials` 段落：
 

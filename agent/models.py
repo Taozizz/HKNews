@@ -131,6 +131,7 @@ class DecisionRecord:
     score: int
     comment_heat: float
     timestamp: datetime
+    references: int = 0
 
 
 @dataclass

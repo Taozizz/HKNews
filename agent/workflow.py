@@ -441,6 +441,7 @@ class Workflow:
         for digest in digests:
             discussion = digest.discussion
             heat = discussion.heat_score if discussion else 0.0
+            reference_count = len(digest.content.references) if digest.content else 0
             entries.append(
                 DecisionRecord(
                     story_id=digest.metadata.id,
@@ -450,6 +451,7 @@ class Workflow:
                     score=digest.metadata.score,
                     comment_heat=heat,
                     timestamp=timestamp,
+                    references=reference_count,
                 )
             )
 
@@ -469,6 +471,7 @@ class Workflow:
                             "score": entry.score,
                             "comment_heat": entry.comment_heat,
                             "timestamp": entry.timestamp.isoformat(),
+                            "references": entry.references,
                         }
                     )
                     + "\n"
