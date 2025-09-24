@@ -1,0 +1,19 @@
+{
+  "agent": {
+    "max_items": 5,
+    "min_score": 150,
+    "enable_comments": true
+  },
+  "network": {
+    "request_timeout": 10,
+    "max_retries": 3,
+    "user_agent": "HKNews-Agent/0.1"
+  },
+  "output": {
+    "reports_dir": "reports",
+    "include_raw_html": false
+  },
+  "credentials": {
+    "deepseek_api_key": "${DEEPSEEK_API_KEY}"
+  }
+}

@@ -1,0 +1,12 @@
+# Runtime dependencies
+httpx>=0.27
+beautifulsoup4>=4.12
+selectolax>=0.3
+tenacity>=8.2
+pydantic>=2.6
+markdownify>=0.12
+
+# Tooling
+black>=24.3
+ruff>=0.4
+pytest>=8.2
