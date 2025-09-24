@@ -5,6 +5,8 @@ from __future__ import annotations
 import logging
 import time
 from dataclasses import dataclass
+from datetime import datetime
+from email.utils import parsedate_to_datetime
 
 import httpx
 from bs4 import BeautifulSoup
@@ -24,10 +26,26 @@ class FetchedContent:
     status_code: int
     html: str
     text: str
+    summary: str
+    metadata: "DocumentMetadata"
+
+
+@dataclass
+class DocumentMetadata:
+    """Structured metadata extracted from an article."""
+
+    title: str | None = None
+    description: str | None = None
+    author: str | None = None
+    published_at: datetime | None = None
+    site_name: str | None = None
+    word_count: int | None = None
 
 
 class FetchContent:
     """Simple HTTP client for retrieving article bodies."""
+
+    MAX_TEXT_LENGTH = 6000
 
     def __init__(
         self,
@@ -60,12 +78,20 @@ class FetchContent:
                     response = client.get(url)
                     response.raise_for_status()
                     html_body = response.text
-                    extracted = self._extract_text(html_body)
+                    extracted_text, metadata = self._extract_text_and_metadata(html_body)
+                    summary = self._build_summary(extracted_text)
+                    if metadata.word_count is None and extracted_text:
+                        metadata.word_count = len(extracted_text.split())
+                    if len(extracted_text) > self.MAX_TEXT_LENGTH:
+                        truncated = extracted_text[: self.MAX_TEXT_LENGTH].rsplit(" ", 1)[0]
+                        extracted_text = truncated + " ..."
                     return FetchedContent(
                         url=str(response.url),
                         status_code=response.status_code,
                         html=html_body,
-                        text=extracted,
+                        text=extracted_text,
+                        summary=summary,
+                        metadata=metadata,
                     )
             except (httpx.RequestError, httpx.HTTPStatusError) as exc:  # pragma: no cover - network errors
                 last_error = exc
@@ -84,11 +110,92 @@ class FetchContent:
         raise FetchContentError(f"Failed to fetch content from {url}") from last_error
 
     @staticmethod
-    def _extract_text(html_body: str) -> str:
-        """Convert raw HTML to a trimmed text excerpt."""
+    def _extract_text_and_metadata(html_body: str) -> tuple[str, DocumentMetadata]:
+        """Convert raw HTML to cleaned text while collecting metadata."""
 
         soup = BeautifulSoup(html_body, "html.parser")
-        text = soup.get_text(" ", strip=True)
-        if len(text) > 1200:
-            return text[:1197] + "..."
-        return text
+
+        for selector in ("script", "style", "noscript", "iframe", "svg"):
+            for element in soup.find_all(selector):
+                element.decompose()
+
+        for element in soup.select("header, footer, nav, form, aside"):
+            element.decompose()
+
+        for element in soup.find_all(attrs={"role": "navigation"}):
+            element.decompose()
+
+        text = " ".join(fragment.strip() for fragment in soup.stripped_strings if fragment.strip())
+
+        metadata = DocumentMetadata(
+            title=FetchContent._first_meta(
+                soup,
+                ["og:title", "twitter:title", "headline", "title"],
+                fallback=soup.title.get_text(strip=True) if soup.title else None,
+            ),
+            description=FetchContent._first_meta(
+                soup,
+                ["description", "og:description", "twitter:description"],
+            ),
+            author=FetchContent._first_meta(
+                soup,
+                ["author", "article:author", "og:author", "twitter:creator"],
+            ),
+            published_at=FetchContent._parse_datetime(
+                FetchContent._first_meta(
+                    soup,
+                    [
+                        "article:published_time",
+                        "og:published_time",
+                        "pubdate",
+                        "date",
+                        "dc.date",
+                    ],
+                )
+            ),
+            site_name=FetchContent._first_meta(soup, ["og:site_name", "application-name"]),
+        )
+
+        return text, metadata
+
+    @staticmethod
+    def _first_meta(soup: BeautifulSoup, keys, fallback: str | None = None) -> str | None:
+        for key in keys:
+            tag = soup.find("meta", attrs={"name": key})
+            if tag is None:
+                tag = soup.find("meta", attrs={"property": key})
+            if tag is None:
+                tag = soup.find(attrs={"itemprop": key})
+            if tag is not None:
+                content = tag.get("content") or tag.get("value")
+                if content:
+                    stripped = content.strip()
+                    if stripped:
+                        return stripped
+        return fallback
+
+    @staticmethod
+    def _parse_datetime(raw: str | None) -> datetime | None:
+        if not raw:
+            return None
+        value = raw.strip()
+        if not value:
+            return None
+        normalized = value.replace("Z", "+00:00")
+        try:
+            return datetime.fromisoformat(normalized)
+        except ValueError:
+            try:
+                return parsedate_to_datetime(value)
+            except (TypeError, ValueError):
+                return None
+
+    @staticmethod
+    def _build_summary(text: str, max_words: int = 80) -> str:
+        if not text:
+            return ""
+        words = text.split()
+        if len(words) <= max_words:
+            return " ".join(words)
+        clipped = " ".join(words[:max_words])
+        return f"{clipped} ..."

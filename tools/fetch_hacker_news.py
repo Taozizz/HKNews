@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import time
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from typing import Iterable, List
 
 import httpx
@@ -27,6 +28,10 @@ class HackerNewsItem:
     author: str
     comment_count: int
     time: int
+    rank: int
+    discussion_url: str
+    submitted_at: datetime
+    age_minutes: int
 
 
 class FetchHackerNews:
@@ -63,7 +68,8 @@ class FetchHackerNews:
                 raise FetchHackerNewsError("Unexpected response when listing top stories.")
 
             items: List[HackerNewsItem] = []
-            for story_id in story_ids:
+            now_utc = datetime.now(tz=timezone.utc)
+            for rank, story_id in enumerate(story_ids, start=1):
                 if len(items) >= limit:
                     break
                 if not isinstance(story_id, int):
@@ -87,6 +93,9 @@ class FetchHackerNews:
                 url = item_data.get("url") if isinstance(item_data.get("url"), str) else None
                 comment_count = int(item_data.get("descendants") or 0)
                 ts = int(item_data.get("time") or 0)
+                submitted_at = datetime.fromtimestamp(ts, tz=timezone.utc)
+                age_minutes = max(0, int((now_utc - submitted_at).total_seconds() // 60))
+                discussion_url = f"https://news.ycombinator.com/item?id={story_id}"
 
                 items.append(
                     HackerNewsItem(
@@ -97,9 +106,14 @@ class FetchHackerNews:
                         author=author,
                         comment_count=comment_count,
                         time=ts,
+                        rank=rank,
+                        discussion_url=discussion_url,
+                        submitted_at=submitted_at,
+                        age_minutes=age_minutes,
                     )
                 )
 
+        items.sort(key=lambda item: item.score, reverse=True)
         return items
 
     def _request_json(self, client: httpx.Client, path: str) -> object:

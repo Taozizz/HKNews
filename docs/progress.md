@@ -1,15 +1,14 @@
 # 开发进展报告
 
 ## 已完成
-- 搭建基础目录结构（`agent/`, `tools/`, `configs/`, `reports/`, `scripts/`, `tests/`），并提供虚拟环境准备、运行、Lint、测试等命令。
-- 实现 `agent.cli` 命令行入口，支持 `run` 命令、配置文件覆盖、Dry Run 模式，并串联到 `Workflow`。
-- 新增配置加载模块与示例配置，允许从 JSON/YAML 读取运行参数。
-- 构建占位工作流，当前以固定示例数据生成带时间戳的 Markdown 报告，确保路径与输出逻辑打通。
-- 编写基础 Pytest 用例验证 Dry Run 及报告写入流程；所有测试本地通过。
-- 实装 `FetchHackerNews`、`FetchContent` 等工具，连通真实数据抓取链路并在 `Workflow` 中替换模拟数据。
-- 定义统一数据模型，引入 DeepSeek 摘要生成，并完善报告模板呈现概览、摘要与洞察板块。
+- 完成 CLI、配置加载与目录基线，`python -m agent.cli run` 支持 dry run/真实输出目录参数。
+- 引入 `DecisionContext` 与 `PromptBundle`，dry run 会生成包含上下文、计划工具、系统/用户提示的预览 JSON。
+- 强化 `FetchHackerNews`：返回热门条目排名、提交时间、讨论链接与 age 指标，支持 Agent 做优先级判断。
+- 强化 `FetchContent`：实施正文去噪、摘要压缩、作者/发布时间/站点元数据抽取，并计算近似字数。
+- 新增 `MarkdownReportWriter`，输出带 Front Matter 的 Markdown，记录工具调用顺序与故事 ID。
+- 更新端到端测试：覆盖 dry run 计划、Front Matter 校验、内容元数据展示；所有测试通过。
 
 ## 下一步规划
-- 为抓取和生成过程补充异常处理、重试策略及日志细化，确保网络调用稳定。
-- 扩充测试覆盖率，包括工具层单测、配置解析异常场景，以及端到端的集成测试。
-- 编写 `configs/settings.local.yaml` 样例和文档，指导如何安全配置密钥与敏感参数。
+- 完善调度与运行状态缓存，为每日定时运行奠定基础。
+- 补充工具层单元测试与异常分支覆盖，提升回归信心。
+- 设计评论抓取与评估接口，启动 M2 评论/外链扩展阶段的方案制定。

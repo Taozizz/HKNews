@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import List, Optional
+from datetime import datetime
+from typing import Dict, List, Optional
 
 
 @dataclass
@@ -17,6 +18,9 @@ class StoryMetadata:
     author: str
     comment_count: int
     discussion_url: str
+    rank: int
+    submitted_at: datetime
+    age_minutes: int
 
 
 @dataclass
@@ -26,6 +30,20 @@ class ArticleContent:
     source_url: str
     text: Optional[str] = None
     html: Optional[str] = None
+    summary: Optional[str] = None
+    metadata: Optional["ContentMetadata"] = None
+
+
+@dataclass
+class ContentMetadata:
+    """Structured metadata extracted from an article document."""
+
+    title: Optional[str] = None
+    description: Optional[str] = None
+    author: Optional[str] = None
+    published_at: Optional[datetime] = None
+    site_name: Optional[str] = None
+    word_count: Optional[int] = None
 
 
 @dataclass
@@ -36,3 +54,26 @@ class StoryDigest:
     summary: Optional[str] = None
     insights: List[str] = field(default_factory=list)
     content: Optional[ArticleContent] = None
+
+
+@dataclass
+class DecisionContext:
+    """Inputs that inform the autonomous agent when planning a run."""
+
+    goal: str
+    run_at: datetime
+    length_budget_words: int
+    history: List[str] = field(default_factory=list)
+    already_covered_ids: List[int] = field(default_factory=list)
+    notes: Optional[str] = None
+    tool_catalogue: List[str] = field(default_factory=list)
+
+
+@dataclass
+class PlannedToolCall:
+    """Represents an intended tool invocation for dry-run previews."""
+
+    name: str
+    description: str
+    inputs: Dict[str, object] = field(default_factory=dict)
+

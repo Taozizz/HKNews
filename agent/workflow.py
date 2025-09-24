@@ -2,14 +2,24 @@
 
 from __future__ import annotations
 
+import json
 import logging
+from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
-from textwrap import fill
 from typing import Iterable, List, Optional
 
 from .config import AppSettings
-from .models import ArticleContent, StoryDigest, StoryMetadata
+from .models import (
+    ArticleContent,
+    ContentMetadata,
+    DecisionContext,
+    PlannedToolCall,
+    StoryDigest,
+    StoryMetadata,
+)
+from .prompts import TOOL_CATALOGUE, build_prompt_bundle
+from .reporting import MarkdownReportWriter
 from tools import (
     FetchContent,
     FetchContentError,
@@ -22,8 +32,9 @@ from tools import (
 
 LOGGER = logging.getLogger("hknews.workflow")
 
+
 class Workflow:
-    """Minimal workflow to demonstrate report generation."""
+    """Agent-oriented workflow that orchestrates tools and report rendering."""
 
     def __init__(
         self,
@@ -32,6 +43,7 @@ class Workflow:
         hn_fetcher: FetchHackerNews | None = None,
         content_fetcher: FetchContent | None = None,
         summariser: DeepSeekSummarizer | None = None,
+        report_writer: MarkdownReportWriter | None = None,
     ):
         self.settings = settings
         network = settings.network
@@ -72,27 +84,48 @@ class Workflow:
         else:
             self._summariser = None
 
+        self._report_writer = report_writer or MarkdownReportWriter()
+        self._tool_usage: list[str] = []
+
     def run(self, output_dir: Path, dry_run: bool = False) -> Path | None:
         output_dir.mkdir(parents=True, exist_ok=True)
         LOGGER.debug(
             "Workflow run started (output_dir=%s, dry_run=%s)", output_dir, dry_run
         )
 
+        self._tool_usage.clear()
+        decision_context = self._build_decision_context()
+        planned_tools = self._build_planned_tools()
+
         if dry_run:
-            LOGGER.info(
-                "Dry run: would fetch up to %s stories with min_score %s.",
-                self.settings.agent.max_items,
-                self.settings.agent.min_score,
-            )
+            preview_path = self._write_dry_run_preview(output_dir, decision_context, planned_tools)
+            LOGGER.info("Dry run plan written to %s", preview_path)
             return None
 
-        digests = self._collect_story_digests()
-        report_path = self._write_report(output_dir, digests)
+        candidates = self._fetch_candidate_items()
+        prompt_bundle = build_prompt_bundle(decision_context, candidates)
+        LOGGER.debug(
+            "Prepared agent prompts: system=%s chars, user=%s chars",
+            len(prompt_bundle.system),
+            len(prompt_bundle.user),
+        )
+
+        digests = self._build_story_digests(candidates)
+        timestamp = datetime.utcnow()
+        self._tool_usage.append("compose_markdown")
+        report_path = self._report_writer.write(
+            output_dir,
+            decision_context,
+            digests,
+            tool_usage=self._tool_usage,
+            timestamp=timestamp,
+        )
         LOGGER.info("Report written to %s", report_path)
         return report_path
 
-    def _collect_story_digests(self) -> List[StoryDigest]:
+    def _fetch_candidate_items(self) -> List[HackerNewsItem]:
         try:
+            self._tool_usage.append("fetch_hacker_news")
             items = self._hn_fetcher.fetch_top_stories(
                 limit=self.settings.agent.max_items,
                 min_score=self.settings.agent.min_score,
@@ -100,7 +133,9 @@ class Workflow:
         except FetchHackerNewsError as exc:  # pragma: no cover - network failures
             LOGGER.error("Failed to fetch Hacker News stories: %s", exc)
             return []
+        return items
 
+    def _build_story_digests(self, items: Iterable[HackerNewsItem]) -> List[StoryDigest]:
         digests: List[StoryDigest] = []
         for item in items:
             digest = self._build_digest(item)
@@ -108,81 +143,32 @@ class Workflow:
         LOGGER.debug("Collected %s stories for report", len(digests))
         return digests
 
-    def _write_report(self, output_dir: Path, digests: Iterable[StoryDigest]) -> Path:
-        timestamp = datetime.utcnow().strftime("%Y-%m-%d-%H%M")
-        report_path = output_dir / f"{timestamp}-hn-digest.md"
-
-        digests_list = list(digests)
-        lines = ["# HKNews Digest", "", f"Generated: {datetime.utcnow().isoformat()}Z", ""]
-
-        lines.append("## Overview")
-        lines.append(f"- Stories processed: {len(digests_list)}")
-        lines.append(f"- Min score threshold: {self.settings.agent.min_score}")
-        lines.append(
-            "- Summarisation: "
-            + ("Enabled" if self._summariser is not None else "Disabled")
-        )
-        lines.append("")
-
-        for idx, digest in enumerate(digests_list, start=1):
-            meta = digest.metadata
-            lines.append(f"## Story {idx}: {meta.title}")
-            lines.append(f"- Link: {meta.url}")
-            lines.append(f"- Score: {meta.score}")
-            lines.append(f"- Author: {meta.author}")
-            if meta.comment_count:
-                if meta.discussion_url:
-                    lines.append(
-                        f"- Comments: {meta.comment_count} (Discussion: {meta.discussion_url})"
-                    )
-                else:
-                    lines.append(f"- Comments: {meta.comment_count}")
-            elif meta.discussion_url and self.settings.agent.enable_comments:
-                lines.append(f"- Discussion: {meta.discussion_url}")
-            lines.append("")
-
-            if digest.summary:
-                lines.append("### Summary")
-                lines.append(digest.summary)
-                lines.append("")
-
-            if digest.insights:
-                lines.append("### Insights")
-                for insight in digest.insights:
-                    lines.append(f"- {insight}")
-                lines.append("")
-
-            if (
-                self.settings.output.include_raw_html
-                and digest.content
-                and digest.content.text
-                and digest.content.text.strip()
-            ):
-                lines.append("### Content Preview")
-                wrapped = fill(digest.content.text.strip(), width=100)
-                lines.append("```text")
-                lines.append(wrapped)
-                lines.append("```")
-                lines.append("")
-
-        if not digests_list:
-            lines.append("No stories matched the current filters.")
-
-        report_path.write_text("\n".join(lines), encoding="utf-8")
-        return report_path
-
     def _build_digest(self, item: HackerNewsItem) -> StoryDigest:
-        discussion_url = f"https://news.ycombinator.com/item?id={item.id}"
+        discussion_url = item.discussion_url
         article_url = item.url or discussion_url
 
         content: Optional[ArticleContent] = None
         if self.settings.output.include_raw_html and self._content_fetcher is not None:
             try:
+                self._tool_usage.append("fetch_content")
                 retrieved = self._content_fetcher.fetch(article_url)
+                metadata = None
+                if retrieved.metadata is not None:
+                    fetched = retrieved.metadata
+                    metadata = ContentMetadata(
+                        title=fetched.title,
+                        description=fetched.description,
+                        author=fetched.author,
+                        published_at=fetched.published_at,
+                        site_name=fetched.site_name,
+                        word_count=fetched.word_count,
+                    )
                 content = ArticleContent(
                     source_url=retrieved.url,
                     text=retrieved.text,
                     html=retrieved.html,
+                    summary=retrieved.summary,
+                    metadata=metadata,
                 )
             except FetchContentError as exc:  # pragma: no cover - network failures
                 LOGGER.warning("Unable to fetch article content (%s): %s", article_url, exc)
@@ -195,6 +181,9 @@ class Workflow:
             author=item.author,
             comment_count=item.comment_count,
             discussion_url=discussion_url if self.settings.agent.enable_comments else "",
+            rank=item.rank,
+            submitted_at=item.submitted_at,
+            age_minutes=item.age_minutes,
         )
 
         digest = StoryDigest(
@@ -204,6 +193,7 @@ class Workflow:
 
         if self._summariser is not None:
             try:
+                self._tool_usage.append("summarise_article")
                 result = self._summariser.summarise(metadata, content)
             except SummaryError as exc:  # pragma: no cover - network failures
                 LOGGER.warning(
@@ -217,3 +207,128 @@ class Workflow:
                 digest.insights = result.insights
 
         return digest
+
+    def _build_decision_context(self) -> DecisionContext:
+        history, covered_ids = self._load_history(self.settings.agent.history_window)
+        goal = "Generate today's Hacker News digest highlighting the highest-signal stories."
+        context = DecisionContext(
+            goal=goal,
+            run_at=datetime.utcnow(),
+            length_budget_words=self.settings.agent.length_budget_words,
+            history=history,
+            already_covered_ids=covered_ids,
+            tool_catalogue=list(TOOL_CATALOGUE.keys()),
+        )
+        return context
+
+    def _load_history(self, window: int) -> tuple[List[str], List[int]]:
+        reports_dir = self.settings.output.reports_dir
+        if not reports_dir.exists():
+            return [], []
+
+        report_files = sorted(
+            reports_dir.glob("*-hn-digest.md"),
+            key=lambda path: path.name,
+            reverse=True,
+        )
+        names: List[str] = []
+        covered: List[int] = []
+        for path in report_files[:window]:
+            names.append(path.name)
+            covered.extend(self._extract_story_ids(path))
+        return names, covered
+
+    @staticmethod
+    def _extract_story_ids(path: Path) -> List[int]:
+        try:
+            lines = path.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            return []
+        for line in lines[:20]:
+            if line.startswith("story_ids:"):
+                _, payload = line.split(":", 1)
+                payload = payload.strip()
+                try:
+                    data = json.loads(payload)
+                except json.JSONDecodeError:
+                    return []
+                if isinstance(data, list):
+                    return [int(item) for item in data if isinstance(item, int)]
+                return []
+        return []
+
+    def _build_planned_tools(self) -> List[PlannedToolCall]:
+        planned: List[PlannedToolCall] = [
+            PlannedToolCall(
+                name="fetch_hacker_news",
+                description="Collect top Hacker News stories with scoring metadata.",
+                inputs={
+                    "limit": self.settings.agent.max_items,
+                    "min_score": self.settings.agent.min_score,
+                },
+            ),
+        ]
+        planned.append(
+            PlannedToolCall(
+                name="fetch_content",
+                description="Retrieve article bodies and metadata for shortlisted stories.",
+                inputs={"stories": "selected_by_agent"},
+            )
+        )
+        if self._summariser is not None:
+            planned.append(
+                PlannedToolCall(
+                    name="summarise_article",
+                    description="Transform story content into concise summaries and insights.",
+                    inputs={"stories": "selected_by_agent"},
+                )
+            )
+        planned.append(
+            PlannedToolCall(
+                name="compose_markdown",
+                description="Arrange selected stories into the final Markdown digest respecting constraints.",
+                inputs={
+                    "reports_dir": str(self.settings.output.reports_dir),
+                    "filename_template": "{timestamp}-hn-digest.md",
+                },
+            )
+        )
+        return planned
+
+    def _write_dry_run_preview(
+        self,
+        output_dir: Path,
+        context: DecisionContext,
+        planned_tools: Iterable[PlannedToolCall],
+    ) -> Path:
+        timestamp = datetime.utcnow()
+        preview_payload = {
+            "context": {
+                "goal": context.goal,
+                "run_at": context.run_at.isoformat(),
+                "length_budget_words": context.length_budget_words,
+                "history": context.history,
+                "already_covered_ids": context.already_covered_ids,
+                "tool_catalogue": context.tool_catalogue,
+            },
+            "planned_tools": [asdict(tool) for tool in planned_tools],
+            "output_constraints": {
+                "reports_dir": str(output_dir),
+                "filename_template": self._report_writer._constraints.filename_template,
+                "header_title": self._report_writer._constraints.header_title,
+            },
+        }
+        prompt_bundle = build_prompt_bundle(context, [])
+        preview_payload["prompt"] = {
+            "system": prompt_bundle.system,
+            "user": prompt_bundle.user,
+            "tools": prompt_bundle.tools,
+        }
+
+        timestamp_slug = timestamp.strftime("%Y-%m-%d-%H%M")
+        preview_path = output_dir / f"{timestamp_slug}-dry-run-preview.json"
+        preview_path.write_text(
+            json.dumps(preview_payload, indent=2, ensure_ascii=False),
+            encoding="utf-8",
+        )
+        return preview_path

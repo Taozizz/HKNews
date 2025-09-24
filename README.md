@@ -1,6 +1,6 @@
 # HKNews Agent
 
-HKNews Agent 是一个自动化 Hacker News 日报生产器：定期抓取热门帖子，提取正文与关键信息，通过 DeepSeek 摘要服务整理洞察，并将结果输出为 Markdown 报告。仓库已经具备完整的命令行入口、可扩展的工具模块、配置模板与测试骨架，方便在此基础上迭代。
+HKNews Agent 的核心目标是每天生成一份 Hacker News 热门日报。Agent 会自主挑选值得追踪的热门帖子，抓取原文与讨论内容，调用总结与洞察工具，并决定输出 Markdown 报告的最终结构与呈现方式。仓库已经具备完整的命令行入口、可扩展的工具模块、配置模板与测试骨架，方便在此基础上迭代。
 
 ## 项目概览
 - `agent/` 负责整体编排，包括 CLI、配置解析、任务调度与报告渲染。
@@ -13,14 +13,22 @@ HKNews Agent 是一个自动化 Hacker News 日报生产器：定期抓取热门
 ```mermaid
 flowchart TD
   A[触发运行<br/>CLI / 调度器] --> B[加载配置<br/>configs/settings.*.yaml]
-  B --> C[tools.fetch_hacker_news<br/>抓取热门故事 ID]
-  C --> D[tools.filter_posts<br/>筛选去重]
-  D --> E[tools.fetch_content<br/>拉取正文与元数据]
-  E --> F[tools.summarize_content<br/>调用 DeepSeek 摘要]
-  F --> G[agent.report_builder<br/>汇总洞察]
-  G --> H[reports/YYYY-MM-DD-hn-digest.md<br/>输出 Markdown]
-  G --> I[日志 / stdout<br/>状态回传]
+  B --> C[构建决策上下文<br/>agent.workflow]
+  C --> D{Dry Run?}
+  D -->|是| E[写入预览计划 JSON<br/>reports/*-dry-run-preview.json]
+  D -->|否| F[tools.fetch_hacker_news<br/>抓取热点并返回排名]
+  F --> G[按需抓取正文与元数据<br/>tools.fetch_content]
+  G --> H[调用 DeepSeek 摘要<br/>tools.summary]
+  H --> I[组合 Markdown + Front Matter<br/>agent.reporting.MarkdownReportWriter]
+  I --> J[reports/YYYY-MM-DD-hn-digest.md<br/>输出 Markdown]
+  I --> K[日志 / stdout<br/>记录工具使用信息]
 ```
+
+## Agent 决策范围
+- 动态决定抓取深度：是否追加正文外链、媒体资源或上下游项目背景。
+- 判断是否需要拉取评论与用户讨论，并挑选有代表性的观点纳入日报。
+- 选择是否引用图片、代码片段或表格，保持 Markdown 的可读性与信息密度。
+- 自主设计日报章节布局（如概览、重点洞察、讨论热度、延伸阅读），并在 `reports/` 下输出最终结构。
 
 ## 环境准备
 1. 创建并激活虚拟环境：

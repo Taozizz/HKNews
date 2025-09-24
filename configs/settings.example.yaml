@@ -2,7 +2,9 @@
   "agent": {
     "max_items": 5,
     "min_score": 150,
-    "enable_comments": true
+    "enable_comments": true,
+    "length_budget_words": 1200,
+    "history_window": 5
   },
   "network": {
     "request_timeout": 10,

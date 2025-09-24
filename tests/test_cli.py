@@ -5,15 +5,23 @@ import json
 from agent.cli import main
 
 
-def test_cli_dry_run_creates_output_dir(tmp_path):
+def test_cli_dry_run_produces_plan(tmp_path):
     target_dir = tmp_path / "reports"
     exit_code = main(["run", "--dry-run", "--output", str(target_dir)])
     assert exit_code == 0
-    assert target_dir.exists()
-    assert not list(target_dir.iterdir())
+    plan_files = list(target_dir.glob("*-dry-run-preview.json"))
+    assert plan_files, "Expected a dry run preview manifest"
+    payload = json.loads(plan_files[0].read_text(encoding="utf-8"))
+
+    assert payload["context"]["goal"].startswith("Generate today's Hacker News digest")
+    assert payload["output_constraints"]["filename_template"] == "{timestamp}-hn-digest.md"
+    tool_names = [tool["name"] for tool in payload["planned_tools"]]
+    assert tool_names[0] == "fetch_hacker_news"
+    assert tool_names[-1] == "compose_markdown"
+    assert "system" in payload["prompt"] and "user" in payload["prompt"]
 
 
-def test_cli_generates_report(tmp_path):
+def test_cli_generates_report_with_front_matter(tmp_path):
     config_path = tmp_path / "settings.json"
     config_path.write_text(
         json.dumps(
@@ -40,17 +48,31 @@ def test_cli_generates_report(tmp_path):
     assert exit_code == 0
     reports = list(target_dir.glob("*-hn-digest.md"))
     assert len(reports) == 1
-    content = reports[0].read_text(encoding="utf-8")
-    assert "HKNews Digest" in content
-    assert "## Overview" in content
-    assert "Testing Autonomous Agent Pipelines" in content
-    assert "Comments: 48" in content
-    assert "### Summary" in content
-    assert "Stub summary for testing purposes." in content
-    assert "Key insight A" in content
+    lines = reports[0].read_text(encoding="utf-8").splitlines()
+
+    assert lines[0] == "---"
+    front_lines: list[str] = []
+    for line in lines[1:]:
+        if line == "---":
+            break
+        front_lines.append(line)
+    front_matter = {
+        entry.split(":", 1)[0]: entry.split(":", 1)[1].strip() for entry in front_lines
+    }
+    assert "tools_used" in front_matter
+    assert "story_ids" in front_matter
+    assert "fetch_hacker_news" in front_matter["tools_used"]
+
+    closing_index = lines.index("---", 1)
+    body_start = closing_index + 2
+    body = "\n".join(lines[body_start:])
+    assert "HKNews Daily Digest" in body
+    assert "Testing Autonomous Agent Pipelines" in body
+    assert "Stub summary for testing purposes." in body
+    assert "Key insights:" in body
 
 
-def test_cli_includes_content_preview(tmp_path):
+def test_cli_includes_content_metadata_when_enabled(tmp_path):
     config_path = tmp_path / "settings.json"
     config_path.write_text(
         json.dumps(
@@ -78,7 +100,21 @@ def test_cli_includes_content_preview(tmp_path):
     assert exit_code == 0
     reports = list(target_dir.glob("*-hn-digest.md"))
     assert len(reports) == 1
-    content = reports[0].read_text(encoding="utf-8")
-    assert "### Content Preview" in content
-    assert "```text" in content
-    assert "Content preview extracted for testing." in content
+    lines = reports[0].read_text(encoding="utf-8").splitlines()
+
+    front_lines = []
+    for line in lines[1:]:
+        if line == "---":
+            break
+        front_lines.append(line)
+    front_matter = {
+        entry.split(":", 1)[0]: entry.split(":", 1)[1].strip() for entry in front_lines
+    }
+    assert "fetch_content" in front_matter["tools_used"]
+
+    closing_index = lines.index("---", 1)
+    body_start = closing_index + 2
+    content = "\n".join(lines[body_start:])
+    assert "Content metadata:" in content
+    assert "Article snapshot:" in content
+    assert "Short summary of the fetched content." in content

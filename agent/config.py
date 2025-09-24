@@ -23,6 +23,8 @@ class AgentConfig(BaseModel):
     max_items: int = Field(5, ge=1)
     min_score: int = Field(150, ge=0)
     enable_comments: bool = True
+    length_budget_words: int = Field(1200, ge=200)
+    history_window: int = Field(5, ge=0, le=30)
 
 
 class NetworkConfig(BaseModel):
