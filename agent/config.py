@@ -40,6 +40,12 @@ class OutputConfig(BaseModel):
     enforce_structure: bool = True
 
 
+class CommentsConfig(BaseModel):
+    max_threads: int = Field(3, ge=0, le=10)
+    max_depth: int = Field(2, ge=0, le=8)
+    min_score: int = Field(5, ge=0, le=200)
+
+
 class SummaryConfig(BaseModel):
     enabled: bool = True
     model: str = Field("deepseek-chat", min_length=1)
@@ -57,6 +63,7 @@ class AppSettings(BaseModel):
     agent: AgentConfig = AgentConfig()
     network: NetworkConfig = NetworkConfig()
     output: OutputConfig = OutputConfig()
+    comments: CommentsConfig = CommentsConfig()
     summary: SummaryConfig = SummaryConfig()
     credentials: CredentialsConfig = CredentialsConfig()
 

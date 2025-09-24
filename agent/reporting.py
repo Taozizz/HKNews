@@ -106,6 +106,23 @@ class DefaultMarkdownComposer(MarkdownComposer):
                 for asset in content.media[: context.media_budget]:
                     lines.extend(self._format_media_asset(asset))
 
+            discussion = digest.discussion
+            if discussion:
+                lines.append("")
+                lines.append("Discussion heat:")
+                lines.append(
+                    f"- Total comments: {discussion.total_comments} (sampled {discussion.harvested})"
+                )
+                lines.append(f"- Heat score: {discussion.heat_score}")
+                if discussion.highlights:
+                    lines.append("")
+                    lines.append("Notable viewpoints:")
+                    for highlight in discussion.highlights[:3]:
+                        lines.append(
+                            f"- ({highlight.score}★ {highlight.author}) {highlight.text}"
+                        )
+                        lines.append(f"  Link: {highlight.url}")
+
             lines.append("")
 
         lines.append(

@@ -67,6 +67,7 @@ class StoryDigest:
     summary: Optional[str] = None
     insights: List[str] = field(default_factory=list)
     content: Optional[ArticleContent] = None
+    discussion: Optional["StoryDiscussion"] = None
 
 
 @dataclass
@@ -82,6 +83,41 @@ class DecisionContext:
     tool_catalogue: List[str] = field(default_factory=list)
     media_budget: int = 0
     structure_validation: bool = True
+
+
+@dataclass
+class DiscussionHighlight:
+    """Summarised discussion snippet extracted from comments."""
+
+    author: str
+    score: int
+    depth: int
+    url: str
+    text: str
+    created_at: datetime
+
+
+@dataclass
+class StoryDiscussion:
+    """Comment metrics and highlights for a story."""
+
+    total_comments: int
+    harvested: int
+    heat_score: float
+    highlights: List[DiscussionHighlight] = field(default_factory=list)
+
+
+@dataclass
+class DecisionRecord:
+    """Represents a logged decision when processing a story."""
+
+    story_id: int
+    title: str
+    included: bool
+    reason: str
+    score: int
+    comment_heat: float
+    timestamp: datetime
 
 
 @dataclass

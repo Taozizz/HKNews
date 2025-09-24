@@ -17,6 +17,11 @@
     "max_media_items": 2,
     "enforce_structure": true
   },
+  "comments": {
+    "max_threads": 3,
+    "max_depth": 2,
+    "min_score": 5
+  },
   "summary": {
     "enabled": true,
     "model": "deepseek-v3.1",

@@ -7,6 +7,12 @@ from .fetch_content import (
     FetchContent,
     FetchContentError,
 )
+from .fetch_comments import (
+    CommentHighlight,
+    CommentThread,
+    FetchComments,
+    FetchCommentsError,
+)
 from .fetch_hacker_news import HackerNewsItem, FetchHackerNews, FetchHackerNewsError
 from .summary import DeepSeekSummarizer, SummaryError, SummaryResult
 
@@ -16,6 +22,10 @@ __all__ = [
     "FetchedContent",
     "DocumentMetadata",
     "FetchedMedia",
+    "FetchComments",
+    "FetchCommentsError",
+    "CommentHighlight",
+    "CommentThread",
     "FetchHackerNews",
     "FetchHackerNewsError",
     "HackerNewsItem",

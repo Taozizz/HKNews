@@ -21,6 +21,10 @@ TOOL_CATALOGUE: dict[str, str] = {
         "Fetch the primary article body for a story. Provides cleaned text, "
         "summary, author, published_at, site_name, and word counts to support ranking."
     ),
+    "fetch_comments": (
+        "Inspect the Hacker News discussion for a story. Returns total comment counts, "
+        "heat scores, and high-signal highlights (author, score, excerpt)."
+    ),
     "summarise_article": (
         "Call DeepSeek summariser to condense story content into a short narrative "
         "and actionable insights. Input must include metadata + optional article text."

@@ -14,14 +14,19 @@ from .models import (
     ArticleContent,
     ContentMetadata,
     DecisionContext,
+    DecisionRecord,
+    DiscussionHighlight,
     MediaAsset,
     PlannedToolCall,
     StoryDigest,
+    StoryDiscussion,
     StoryMetadata,
 )
 from .prompts import TOOL_CATALOGUE, build_prompt_bundle
 from .reporting import MarkdownReportWriter
 from tools import (
+    FetchComments,
+    FetchCommentsError,
     FetchContent,
     FetchContentError,
     FetchHackerNews,
@@ -43,6 +48,7 @@ class Workflow:
         *,
         hn_fetcher: FetchHackerNews | None = None,
         content_fetcher: FetchContent | None = None,
+        comments_fetcher: FetchComments | None = None,
         summariser: DeepSeekSummarizer | None = None,
         report_writer: MarkdownReportWriter | None = None,
     ):
@@ -64,6 +70,16 @@ class Workflow:
             )
         else:
             self._content_fetcher = None
+
+        comments_settings = settings.comments
+        if settings.agent.enable_comments:
+            self._comments_fetcher = comments_fetcher or FetchComments(
+                timeout=network.request_timeout,
+                max_retries=network.max_retries,
+                user_agent=network.user_agent,
+            )
+        else:
+            self._comments_fetcher = None
 
         summary_settings = settings.summary
         credentials = settings.credentials
@@ -122,6 +138,7 @@ class Workflow:
             tool_usage=self._tool_usage,
             timestamp=timestamp,
         )
+        self._write_decision_log(output_dir, decision_context, digests, timestamp)
         LOGGER.info("Report written to %s", report_path)
         return report_path
 
@@ -150,6 +167,7 @@ class Workflow:
         article_url = item.url or discussion_url
 
         content: Optional[ArticleContent] = None
+        discussion: Optional[StoryDiscussion] = None
         if self.settings.output.include_raw_html and self._content_fetcher is not None:
             try:
                 self._tool_usage.append("fetch_content")
@@ -188,6 +206,37 @@ class Workflow:
             except FetchContentError as exc:  # pragma: no cover - network failures
                 LOGGER.warning("Unable to fetch article content (%s): %s", article_url, exc)
 
+        if self.settings.agent.enable_comments and self._comments_fetcher is not None:
+            try:
+                self._tool_usage.append("fetch_comments")
+                thread = self._comments_fetcher.fetch_thread(
+                    item.id,
+                    limit=self.settings.comments.max_threads,
+                    max_depth=self.settings.comments.max_depth,
+                    min_score=self.settings.comments.min_score,
+                )
+            except FetchCommentsError as exc:  # pragma: no cover - network failures
+                LOGGER.warning("Unable to fetch comments for %s: %s", item.id, exc)
+            else:
+                highlights: List[DiscussionHighlight] = []
+                for highlight in thread.highlights:
+                    highlights.append(
+                        DiscussionHighlight(
+                            author=highlight.author,
+                            score=highlight.score,
+                            depth=highlight.depth,
+                            url=highlight.url,
+                            text=highlight.text,
+                            created_at=highlight.created_at,
+                        )
+                    )
+                discussion = StoryDiscussion(
+                    total_comments=thread.total_count,
+                    harvested=thread.harvested_count,
+                    heat_score=thread.heat_score,
+                    highlights=highlights,
+                )
+
         metadata = StoryMetadata(
             id=item.id,
             title=item.title,
@@ -204,12 +253,13 @@ class Workflow:
         digest = StoryDigest(
             metadata=metadata,
             content=content,
+            discussion=discussion,
         )
 
         if self._summariser is not None:
             try:
                 self._tool_usage.append("summarise_article")
-                result = self._summariser.summarise(metadata, content)
+                result = self._summariser.summarise(metadata, content, discussion)
             except SummaryError as exc:  # pragma: no cover - network failures
                 LOGGER.warning(
                     "Failed to summarise story %s (%s): %s",
@@ -296,6 +346,17 @@ class Workflow:
                 inputs={"stories": "selected_by_agent"},
             )
         )
+        if self.settings.agent.enable_comments:
+            planned.append(
+                PlannedToolCall(
+                    name="fetch_comments",
+                    description="Sample Hacker News comments to gauge discussion heat and highlights.",
+                    inputs={
+                        "max_threads": self.settings.comments.max_threads,
+                        "max_depth": self.settings.comments.max_depth,
+                    },
+                )
+            )
         if self._summariser is not None:
             planned.append(
                 PlannedToolCall(
@@ -363,3 +424,47 @@ class Workflow:
             encoding="utf-8",
         )
         return preview_path
+
+    def _write_decision_log(
+        self,
+        output_dir: Path,
+        context: DecisionContext,
+        digests: Iterable[StoryDigest],
+        timestamp: datetime,
+    ) -> None:
+        entries: List[DecisionRecord] = []
+        for digest in digests:
+            discussion = digest.discussion
+            heat = discussion.heat_score if discussion else 0.0
+            entries.append(
+                DecisionRecord(
+                    story_id=digest.metadata.id,
+                    title=digest.metadata.title,
+                    included=True,
+                    reason="selected",
+                    score=digest.metadata.score,
+                    comment_heat=heat,
+                    timestamp=timestamp,
+                )
+            )
+
+        if not entries:
+            return
+
+        log_path = output_dir / "decision-log.jsonl"
+        with log_path.open("a", encoding="utf-8") as handle:
+            for entry in entries:
+                handle.write(
+                    json.dumps(
+                        {
+                            "story_id": entry.story_id,
+                            "title": entry.title,
+                            "included": entry.included,
+                            "reason": entry.reason,
+                            "score": entry.score,
+                            "comment_heat": entry.comment_heat,
+                            "timestamp": entry.timestamp.isoformat(),
+                        }
+                    )
+                    + "\n"
+                )

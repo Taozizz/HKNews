@@ -11,6 +11,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
+from tools.fetch_comments import CommentHighlight, CommentThread
 from tools.fetch_content import DocumentMetadata, FetchedMedia
 from tools.fetch_hacker_news import HackerNewsItem
 from tools.summary import SummaryResult
@@ -81,14 +82,39 @@ def stub_fetch_tools(monkeypatch):
                 ],
             )
 
+    class StubFetchComments:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def fetch_thread(self, story_id: int, *, limit: int, max_depth: int, min_score: int):
+            highlights = [
+                CommentHighlight(
+                    id=98765,
+                    author="commenter",
+                    text="This approach scales well in production.",
+                    score=42,
+                    created_at=datetime(2024, 3, 1, 1, 0, tzinfo=timezone.utc),
+                    depth=0,
+                    url="https://news.ycombinator.com/item?id=98765",
+                )
+            ]
+            return CommentThread(
+                story_id=story_id,
+                total_count=128,
+                harvested_count=len(highlights),
+                heat_score=512.0,
+                highlights=highlights,
+            )
+
     monkeypatch.setattr("agent.workflow.FetchHackerNews", StubFetchHackerNews)
     monkeypatch.setattr("agent.workflow.FetchContent", StubFetchContent)
+    monkeypatch.setattr("agent.workflow.FetchComments", StubFetchComments)
 
     class StubSummariser:
         def __init__(self, *args, **kwargs):
             pass
 
-        def summarise(self, metadata, content):
+        def summarise(self, metadata, content, discussion=None):
             return SummaryResult(
                 summary="Stub summary for testing purposes.",
                 insights=["Key insight A", "Key insight B"],

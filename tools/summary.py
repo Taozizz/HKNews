@@ -7,7 +7,7 @@ import logging
 from dataclasses import dataclass
 from typing import List, Optional
 
-from agent.models import ArticleContent, StoryMetadata
+from agent.models import ArticleContent, StoryDiscussion, StoryMetadata
 
 LOGGER = logging.getLogger("hknews.tools.summary")
 
@@ -68,10 +68,11 @@ class DeepSeekSummarizer:
         self,
         story: StoryMetadata,
         content: Optional[ArticleContent],
+        discussion: Optional[StoryDiscussion] = None,
     ) -> SummaryResult:
         """Produce a short summary and insight list for the provided story."""
 
-        prompt = self._build_prompt(story, content)
+        prompt = self._build_prompt(story, content, discussion)
 
         try:
             response = self._client.chat.completions.create(
@@ -110,6 +111,7 @@ class DeepSeekSummarizer:
         self,
         story: StoryMetadata,
         content: Optional[ArticleContent],
+        discussion: Optional[StoryDiscussion],
     ) -> str:
         lines = [
             f"Title: {story.title}",
@@ -120,6 +122,12 @@ class DeepSeekSummarizer:
         ]
         if content and content.text:
             lines.append("\nArticleSnippet:\n" + content.text)
+        if discussion and discussion.highlights:
+            lines.append("\nHighlightedComments:")
+            for highlight in discussion.highlights:
+                lines.append(
+                    f"- ({highlight.score} points by {highlight.author}) {highlight.text}"
+                )
         prompt = "\n".join(lines)
         prompt += (
             "\n\nGenerate a JSON object with keys 'summary' (<=120 words) and "

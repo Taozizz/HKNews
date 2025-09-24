@@ -17,11 +17,13 @@ flowchart TD
   C --> D{Dry Run?}
   D -->|是| E[写入预览计划 JSON<br/>reports/*-dry-run-preview.json]
   D -->|否| F[tools.fetch_hacker_news<br/>抓取热点并返回排名]
-  F --> G[按需抓取正文与元数据<br/>tools.fetch_content]
-  G --> H[调用 DeepSeek 摘要<br/>tools.summary]
-  H --> I[组合 Markdown + Front Matter<br/>agent.reporting.MarkdownReportWriter]
-  I --> J[reports/YYYY-MM-DD-hn-digest.md<br/>输出 Markdown]
-  I --> K[日志 / stdout<br/>记录工具使用信息]
+  F --> G[采样评论热度与亮点<br/>tools.fetch_comments]
+  G --> H[按需抓取正文与元数据<br/>tools.fetch_content]
+  H --> I[调用 DeepSeek 摘要<br/>tools.summary]
+  I --> J[组合 Markdown + Front Matter<br/>agent.reporting.MarkdownReportWriter]
+  J --> K[reports/YYYY-MM-DD-hn-digest.md<br/>输出 Markdown]
+  J --> L[decision-log.jsonl<br/>记录决策记忆]
+  J --> M[日志 / stdout<br/>记录工具使用信息]
 ```
 
 ## Agent 决策范围
@@ -34,6 +36,7 @@ flowchart TD
 - 每次运行会生成带 Front Matter 的 Markdown，记录 `tools_used`、`story_ids`、`media_budget`、`validation` 等元数据，便于回放与比对。
 - `configs/settings.*` 中的 `output.max_media_items` 控制每篇文章最多展示的媒体素材数量；`output.enforce_structure` 切换结构校验。
 - 当 Markdown 结构或长度不符合约束时，工作流会回退至精简模板并在日志与 Front Matter 中标记 `rolled_back: true`。
+- 运行结束会追记 `decision-log.jsonl`，记录每篇上榜故事的得分与评论热度，支撑后续复盘与跳过策略。
 
 ## 环境准备
 1. 创建并激活虚拟环境：
