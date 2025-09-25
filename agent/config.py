@@ -44,6 +44,13 @@ class SummaryConfig(BaseModel):
     insight_count: int = Field(3, ge=0)
 
 
+class ReportConfig(BaseModel):
+    ai_generated: bool = True
+    model: str = Field("deepseek-chat", min_length=1)
+    max_tokens: int = Field(2000, ge=1)
+    temperature: float = Field(0.3, ge=0.0, le=2.0)
+
+
 class CredentialsConfig(BaseModel):
     deepseek_api_key: Optional[str] = None
     deepseek_base_url: Optional[str] = None
@@ -54,6 +61,7 @@ class AppSettings(BaseModel):
     network: NetworkConfig = NetworkConfig()
     output: OutputConfig = OutputConfig()
     summary: SummaryConfig = SummaryConfig()
+    report: ReportConfig = ReportConfig()
     credentials: CredentialsConfig = CredentialsConfig()
 
 

@@ -20,6 +20,12 @@
     "temperature": 0.3,
     "insight_count": 3
   },
+  "report": {
+    "ai_generated": true,
+    "model": "deepseek-v3.1",
+    "max_tokens": 2000,
+    "temperature": 0.3
+  },
   "credentials": {
     "deepseek_api_key": "${DEEPSEEK_API_KEY}",
     "deepseek_base_url": "${DEEPSEEK_BASE_URL}"

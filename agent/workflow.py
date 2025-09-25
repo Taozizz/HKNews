@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from textwrap import fill
 from typing import Iterable, List, Optional
@@ -11,12 +11,15 @@ from typing import Iterable, List, Optional
 from .config import AppSettings
 from .models import ArticleContent, StoryDigest, StoryMetadata
 from tools import (
+    AIReportGenerator,
+    DeepSeekSummarizer,
     FetchContent,
     FetchContentError,
     FetchHackerNews,
     FetchHackerNewsError,
+    GeneratedReport,
     HackerNewsItem,
-    DeepSeekSummarizer,
+    ReportGenerationError,
     SummaryError,
 )
 
@@ -32,6 +35,7 @@ class Workflow:
         hn_fetcher: FetchHackerNews | None = None,
         content_fetcher: FetchContent | None = None,
         summariser: DeepSeekSummarizer | None = None,
+        report_generator: AIReportGenerator | None = None,
     ):
         self.settings = settings
         network = settings.network
@@ -72,6 +76,24 @@ class Workflow:
         else:
             self._summariser = None
 
+        report_settings = settings.report
+        if (
+            report_settings.ai_generated
+            and credentials.deepseek_api_key
+            and credentials.deepseek_base_url
+        ):
+            self._report_generator = report_generator or AIReportGenerator(
+                api_key=credentials.deepseek_api_key,
+                base_url=credentials.deepseek_base_url,
+                model=report_settings.model,
+                max_tokens=report_settings.max_tokens,
+                temperature=report_settings.temperature,
+                timeout=network.request_timeout,
+                user_agent=network.user_agent,
+            )
+        else:
+            self._report_generator = None
+
     def run(self, output_dir: Path, dry_run: bool = False) -> Path | None:
         output_dir.mkdir(parents=True, exist_ok=True)
         LOGGER.debug(
@@ -109,11 +131,47 @@ class Workflow:
         return digests
 
     def _write_report(self, output_dir: Path, digests: Iterable[StoryDigest]) -> Path:
-        timestamp = datetime.utcnow().strftime("%Y-%m-%d-%H%M")
+        timestamp = datetime.now(timezone.utc).strftime("%Y-%m-%d-%H%M")
         report_path = output_dir / f"{timestamp}-hn-digest.md"
-
         digests_list = list(digests)
-        lines = ["# HKNews Digest", "", f"Generated: {datetime.utcnow().isoformat()}Z", ""]
+
+        # Try AI-generated report first
+        if self._report_generator is not None:
+            try:
+                generated_report = self._report_generator.generate_report(
+                    digests_list,
+                    self.settings.agent.min_score,
+                    self._summariser is not None,
+                )
+                report_content = self._format_ai_report(generated_report, digests_list)
+                report_path.write_text(report_content, encoding="utf-8")
+                LOGGER.info("Generated AI-powered report")
+                return report_path
+            except ReportGenerationError as exc:  # pragma: no cover - network failures
+                LOGGER.warning("AI report generation failed, falling back to traditional format: %s", exc)
+
+        # Fallback to traditional report format
+        report_content = self._format_traditional_report(digests_list)
+        report_path.write_text(report_content, encoding="utf-8")
+        LOGGER.info("Generated traditional report")
+        return report_path
+
+    def _format_ai_report(self, generated_report: GeneratedReport, digests_list: List[StoryDigest]) -> str:
+        """Format AI-generated report with metadata."""
+        lines = [
+            f"# {generated_report.title}",
+            "",
+            f"Generated: {datetime.now(timezone.utc).isoformat()}",
+            "Report Type: AI-Generated",
+            f"Stories analyzed: {len(digests_list)}",
+            "",
+            generated_report.content,
+        ]
+        return "\n".join(lines)
+
+    def _format_traditional_report(self, digests_list: List[StoryDigest]) -> str:
+        """Format traditional report structure."""
+        lines = ["# HKNews Digest", "", f"Generated: {datetime.now(timezone.utc).isoformat()}", ""]
 
         lines.append("## Overview")
         lines.append(f"- Stories processed: {len(digests_list)}")
@@ -168,8 +226,7 @@ class Workflow:
         if not digests_list:
             lines.append("No stories matched the current filters.")
 
-        report_path.write_text("\n".join(lines), encoding="utf-8")
-        return report_path
+        return "\n".join(lines)
 
     def _build_digest(self, item: HackerNewsItem) -> StoryDigest:
         discussion_url = f"https://news.ycombinator.com/item?id={item.id}"
