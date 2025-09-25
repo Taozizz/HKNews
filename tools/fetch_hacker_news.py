@@ -116,7 +116,6 @@ class FetchHackerNews:
             timeout=self._timeout,
         ) as client:
             story_ids = self._request_json(client, "topstories.json")
-            LOGGER.info("获取的数量",len(story_ids))
             if not isinstance(story_ids, list):
                 raise FetchHackerNewsError("Unexpected response when listing top stories.")
             return [int(sid) for sid in story_ids if isinstance(sid, int)]
