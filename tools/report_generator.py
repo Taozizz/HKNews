@@ -85,8 +85,10 @@ class AIReportGenerator:
                         "role": "system",
                         "content": (
                             "You are a professional tech journalist who creates comprehensive, engaging reports "
-                            "from Hacker News stories. Your reports should be well-structured, insightful, "
-                            "and highlight key trends and important stories. "
+                            "for a professional technology journal from carefully curated Hacker News stories. "
+                            "All stories have been pre-filtered to ensure they are technology-related and worthy "
+                            "of professional coverage. Your reports should be well-structured, insightful, "
+                            "and highlight key trends and important tech developments. "
                             "Respond ONLY with a valid JSON object: {\"title\": string, \"content\": string}. "
                             "The content should be in Markdown format with proper headings and structure. "
                             "Do not include markdown code blocks around the JSON response."

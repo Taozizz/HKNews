@@ -51,6 +51,13 @@ class ReportConfig(BaseModel):
     temperature: float = Field(0.3, ge=0.0, le=2.0)
 
 
+class ContentFilterConfig(BaseModel):
+    enabled: bool = True
+    model: str = Field("deepseek-chat", min_length=1)
+    temperature: float = Field(0.1, ge=0.0, le=2.0)
+    min_confidence_threshold: float = Field(0.7, ge=0.0, le=1.0)
+
+
 class CredentialsConfig(BaseModel):
     deepseek_api_key: Optional[str] = None
     deepseek_base_url: Optional[str] = None
@@ -62,6 +69,7 @@ class AppSettings(BaseModel):
     output: OutputConfig = OutputConfig()
     summary: SummaryConfig = SummaryConfig()
     report: ReportConfig = ReportConfig()
+    content_filter: ContentFilterConfig = ContentFilterConfig()
     credentials: CredentialsConfig = CredentialsConfig()
 
 

@@ -12,6 +12,7 @@ from .config import AppSettings
 from .models import ArticleContent, StoryDigest, StoryMetadata
 from tools import (
     AIReportGenerator,
+    ContentFilterError,
     DeepSeekSummarizer,
     FetchContent,
     FetchContentError,
@@ -21,6 +22,7 @@ from tools import (
     HackerNewsItem,
     ReportGenerationError,
     SummaryError,
+    TechContentFilter,
 )
 
 LOGGER = logging.getLogger("hknews.workflow")
@@ -36,6 +38,7 @@ class Workflow:
         content_fetcher: FetchContent | None = None,
         summariser: DeepSeekSummarizer | None = None,
         report_generator: AIReportGenerator | None = None,
+        content_filter: TechContentFilter | None = None,
     ):
         self.settings = settings
         network = settings.network
@@ -94,6 +97,25 @@ class Workflow:
         else:
             self._report_generator = None
 
+        # Initialize content filter
+        filter_settings = settings.content_filter
+        if (
+            filter_settings.enabled
+            and credentials.deepseek_api_key
+            and credentials.deepseek_base_url
+        ):
+            self._content_filter = content_filter or TechContentFilter(
+                api_key=credentials.deepseek_api_key,
+                base_url=credentials.deepseek_base_url,
+                model=filter_settings.model,
+                temperature=filter_settings.temperature,
+                timeout=network.request_timeout,
+                user_agent=network.user_agent,
+                min_confidence_threshold=filter_settings.min_confidence_threshold,
+            )
+        else:
+            self._content_filter = None
+
     def run(self, output_dir: Path, dry_run: bool = False) -> Path | None:
         output_dir.mkdir(parents=True, exist_ok=True)
         LOGGER.debug(
@@ -124,10 +146,28 @@ class Workflow:
             return []
 
         digests: List[StoryDigest] = []
+        filtered_count = 0
+
         for item in items:
             digest = self._build_digest(item)
+
+            # Apply content filtering if enabled
+            if self._content_filter is not None:
+                if not self._is_tech_worthy(digest):
+                    filtered_count += 1
+                    LOGGER.debug(
+                        "Story filtered out (not tech-worthy): %s",
+                        digest.metadata.title[:50] + "..." if len(digest.metadata.title) > 50 else digest.metadata.title
+                    )
+                    continue
+
             digests.append(digest)
-        LOGGER.debug("Collected %s stories for report", len(digests))
+
+        LOGGER.debug(
+            "Collected %s stories for report (filtered out %s non-tech stories)",
+            len(digests),
+            filtered_count
+        )
         return digests
 
     def _write_report(self, output_dir: Path, digests: Iterable[StoryDigest]) -> Path:
@@ -227,6 +267,50 @@ class Workflow:
             lines.append("No stories matched the current filters.")
 
         return "\n".join(lines)
+
+    def _is_tech_worthy(self, digest: StoryDigest) -> bool:
+        """Determine if a story digest is tech-worthy using AI content filter."""
+        if self._content_filter is None:
+            return True  # No filtering if content filter is disabled
+
+        try:
+            # Get content preview for better analysis
+            content_preview = None
+            if digest.content and digest.content.text:
+                content_preview = digest.content.text.strip()[:500]  # First 500 chars
+
+            analysis = self._content_filter.is_tech_worthy(
+                digest.metadata,
+                content_preview
+            )
+
+            should_include = self._content_filter.should_include_in_journal(analysis)
+
+            if should_include:
+                LOGGER.debug(
+                    "Story passed tech filter - %s (confidence: %.2f, categories: %s)",
+                    digest.metadata.title[:50] + "...",
+                    analysis.confidence_score,
+                    ", ".join(analysis.tech_categories[:3])  # Show first 3 categories
+                )
+            else:
+                LOGGER.debug(
+                    "Story failed tech filter - %s (confidence: %.2f, reason: %s)",
+                    digest.metadata.title[:50] + "...",
+                    analysis.confidence_score,
+                    analysis.reason[:100] + "..." if len(analysis.reason) > 100 else analysis.reason
+                )
+
+            return should_include
+
+        except ContentFilterError as exc:  # pragma: no cover - network failures
+            LOGGER.warning(
+                "Content filtering failed for story '%s': %s. Including by default.",
+                digest.metadata.title,
+                exc
+            )
+            # If filtering fails, include the story by default (fail open)
+            return True
 
     def _build_digest(self, item: HackerNewsItem) -> StoryDigest:
         discussion_url = f"https://news.ycombinator.com/item?id={item.id}"
