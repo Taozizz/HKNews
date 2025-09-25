@@ -136,39 +136,128 @@ class Workflow:
         return report_path
 
     def _collect_story_digests(self) -> List[StoryDigest]:
+        target_count = self.settings.agent.max_items
+
+        # 直接从 topstories 逐个获取，直到达到目标数量
+        return self._fetch_stories_sequentially(target_count)
+
+    def _fetch_stories_sequentially(self, target_count: int) -> List[StoryDigest]:
+        """逐个获取故事详情，直到收集到目标数量"""
+        LOGGER.info("🔄 开始逐个获取故事 (目标: %s)", target_count)
+
         try:
-            items = self._hn_fetcher.fetch_top_stories(
-                limit=self.settings.agent.max_items,
-                min_score=self.settings.agent.min_score,
-            )
-        except FetchHackerNewsError as exc:  # pragma: no cover - network failures
-            LOGGER.error("Failed to fetch Hacker News stories: %s", exc)
+            # 只获取 topstories ID 列表
+            story_ids = self._hn_fetcher.fetch_top_story_ids()
+            LOGGER.info("📥 获取到 %s 个故事ID", len(story_ids))
+        except FetchHackerNewsError as exc:
+            LOGGER.error("Failed to fetch story IDs: %s", exc)
             return []
 
-        digests: List[StoryDigest] = []
+        collected_digests: List[StoryDigest] = []
+        processed_count = 0
         filtered_count = 0
 
-        for item in items:
-            digest = self._build_digest(item)
+        for story_id in story_ids:
+            if len(collected_digests) >= target_count:
+                LOGGER.info("🎯 已收集到目标数量 (%s/%s)，停止获取", len(collected_digests), target_count)
+                break
 
-            # Apply content filtering if enabled
+            processed_count += 1
+
+            try:
+                # 获取单个故事详情
+                item = self._hn_fetcher.fetch_single_story(story_id)
+                if not item:
+                    continue
+
+                # 检查分数
+                if item.score < self.settings.agent.min_score:
+                    LOGGER.debug("❌ Story %s score (%s) < min_score (%s)", story_id, item.score, self.settings.agent.min_score)
+                    continue
+
+                LOGGER.debug("✅ Story %s passed score check (%s)", story_id, item.score)
+
+                # 构建基础 digest
+                digest = self._build_digest_metadata_only(item)
+
+                # 按需获取内容
+                if self.settings.output.include_raw_html and self._content_fetcher:
+                    digest = self._add_content_to_digest(digest)
+
+                # 技术相关性判断
+                if self._content_filter is not None:
+                    if not self._is_tech_worthy(digest):
+                        filtered_count += 1
+                        LOGGER.debug("❌ 过滤: %s", digest.metadata.title[:50])
+                        continue
+
+                    LOGGER.debug("✅ 通过: %s", digest.metadata.title[:50])
+
+                # 添加摘要（如果启用）
+                if self._summariser is not None:
+                    digest = self._add_summary_to_digest(digest)
+
+                # 添加到收集列表
+                collected_digests.append(digest)
+                LOGGER.info("📝 收集故事 %s/%s: %s", len(collected_digests), target_count, digest.metadata.title[:50])
+
+            except FetchHackerNewsError as exc:
+                LOGGER.warning("跳过故事 %s，获取失败: %s", story_id, exc)
+                continue
+
+        LOGGER.info(
+            "📊 处理完成: 收集 %s/%s 个故事 (处理了 %s 个ID，过滤了 %s 个)",
+            len(collected_digests), target_count, processed_count, filtered_count
+        )
+
+        return collected_digests
+
+    def _process_stories_with_filtering(self, candidate_items: List[HackerNewsItem], target_count: int) -> List[StoryDigest]:
+        """阶段2: 循环处理内容获取和技术过滤"""
+        LOGGER.info("🔄 阶段2: 开始循环处理和过滤 (%s 个候选)", len(candidate_items))
+
+        collected_digests: List[StoryDigest] = []
+        filtered_count = 0
+        processed_count = 0
+
+        for item in candidate_items:
+            processed_count += 1
+
+            # 构建基础 digest（不包含内容）
+            digest = self._build_digest_metadata_only(item)
+
+            # 按需获取内容
+            if self.settings.output.include_raw_html and self._content_fetcher:
+                digest = self._add_content_to_digest(digest)
+
+            # 技术相关性判断
             if self._content_filter is not None:
                 if not self._is_tech_worthy(digest):
                     filtered_count += 1
-                    LOGGER.debug(
-                        "Story filtered out (not tech-worthy): %s",
-                        digest.metadata.title[:50] + "..." if len(digest.metadata.title) > 50 else digest.metadata.title
-                    )
+                    LOGGER.debug("❌ 过滤: %s", digest.metadata.title[:50])
                     continue
 
-            digests.append(digest)
+                LOGGER.debug("✅ 通过: %s", digest.metadata.title[:50])
 
-        LOGGER.debug(
-            "Collected %s stories for report (filtered out %s non-tech stories)",
-            len(digests),
-            filtered_count
+            # 添加摘要（如果启用）
+            if self._summariser is not None:
+                digest = self._add_summary_to_digest(digest)
+
+            # 添加到收集列表
+            collected_digests.append(digest)
+
+            # 检查是否已收集够目标数量
+            if len(collected_digests) >= target_count:
+                LOGGER.info("🎯 已收集到目标数量的故事，停止处理")
+                break
+
+        LOGGER.info(
+            "📊 处理完成: 收集 %s/%s 个技术故事 (处理了 %s 个候选，过滤了 %s 个)",
+            len(collected_digests), target_count, processed_count, filtered_count
         )
-        return digests
+
+        return collected_digests
+
 
     def _write_report(self, output_dir: Path, digests: Iterable[StoryDigest]) -> Path:
         timestamp = datetime.now(timezone.utc).strftime("%Y-%m-%d-%H%M")
@@ -311,6 +400,62 @@ class Workflow:
             )
             # If filtering fails, include the story by default (fail open)
             return True
+
+    def _build_digest_metadata_only(self, item: HackerNewsItem) -> StoryDigest:
+        """构建只包含元数据的 digest（不获取内容）"""
+        discussion_url = f"https://news.ycombinator.com/item?id={item.id}"
+        article_url = item.url or discussion_url
+
+        metadata = StoryMetadata(
+            id=item.id,
+            title=item.title,
+            url=article_url,
+            score=item.score,
+            author=item.author,
+            comment_count=item.comment_count,
+            discussion_url=discussion_url if self.settings.agent.enable_comments else "",
+        )
+
+        return StoryDigest(metadata=metadata, content=None)
+
+    def _add_content_to_digest(self, digest: StoryDigest) -> StoryDigest:
+        """按需为 digest 添加内容"""
+        if not self._content_fetcher:
+            return digest
+
+        try:
+            retrieved = self._content_fetcher.fetch(digest.metadata.url)
+            digest.content = ArticleContent(
+                source_url=retrieved.url,
+                text=retrieved.text,
+                html=retrieved.html,
+            )
+        except FetchContentError as exc:  # pragma: no cover - network failures
+            LOGGER.warning(
+                "Unable to fetch article content (%s): %s",
+                digest.metadata.url, exc
+            )
+
+        return digest
+
+    def _add_summary_to_digest(self, digest: StoryDigest) -> StoryDigest:
+        """按需为 digest 添加摘要"""
+        if not self._summariser:
+            return digest
+
+        try:
+            result = self._summariser.summarise(digest.metadata, digest.content)
+            digest.summary = result.summary
+            digest.insights = result.insights
+        except SummaryError as exc:  # pragma: no cover - network failures
+            LOGGER.warning(
+                "Failed to summarise story %s (%s): %s",
+                digest.metadata.id,
+                digest.metadata.title,
+                exc,
+            )
+
+        return digest
 
     def _build_digest(self, item: HackerNewsItem) -> StoryDigest:
         discussion_url = f"https://news.ycombinator.com/item?id={item.id}"

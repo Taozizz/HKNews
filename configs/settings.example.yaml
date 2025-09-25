@@ -5,8 +5,8 @@
     "enable_comments": true
   },
   "network": {
-    "request_timeout": 10,
-    "max_retries": 3,
+    "request_timeout": 120,
+    "max_retries": 5,
     "user_agent": "HKNews-Agent/0.1"
   },
   "output": {

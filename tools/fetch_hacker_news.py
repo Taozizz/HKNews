@@ -65,14 +65,17 @@ class FetchHackerNews:
             items: List[HackerNewsItem] = []
             for story_id in story_ids:
                 if len(items) >= limit:
+                    LOGGER.debug("已收集够目标数量的故事 (%s)，停止获取", limit)
                     break
                 if not isinstance(story_id, int):
                     continue
+
                 try:
                     item_data = self._request_json(client, f"item/{story_id}.json")
                 except FetchHackerNewsError as exc:
                     LOGGER.warning("Skipping story %s due to fetch error: %s", story_id, exc)
                     continue
+
                 if not isinstance(item_data, dict):
                     continue
                 if item_data.get("type") != "story":
@@ -80,6 +83,7 @@ class FetchHackerNews:
 
                 score = int(item_data.get("score") or 0)
                 if score < min_score:
+                    LOGGER.debug("Story %s score (%s) below threshold (%s), skipping", story_id, score, min_score)
                     continue
 
                 title = str(item_data.get("title") or "Untitled")
@@ -100,7 +104,57 @@ class FetchHackerNews:
                     )
                 )
 
+                LOGGER.debug("✅ 收集到故事: %s (score: %s)", title[:50], score)
+
         return items
+
+    def fetch_top_story_ids(self) -> List[int]:
+        """获取 topstories 的 ID 列表"""
+        with httpx.Client(
+            base_url=self.base_url,
+            headers=self._headers,
+            timeout=self._timeout,
+        ) as client:
+            story_ids = self._request_json(client, "topstories.json")
+            LOGGER.info("获取的数量",len(story_ids))
+            if not isinstance(story_ids, list):
+                raise FetchHackerNewsError("Unexpected response when listing top stories.")
+            return [int(sid) for sid in story_ids if isinstance(sid, int)]
+
+    def fetch_single_story(self, story_id: int) -> HackerNewsItem | None:
+        """获取单个故事的详细信息"""
+        with httpx.Client(
+            base_url=self.base_url,
+            headers=self._headers,
+            timeout=self._timeout,
+        ) as client:
+            try:
+                item_data = self._request_json(client, f"item/{story_id}.json")
+            except FetchHackerNewsError as exc:
+                LOGGER.warning("Failed to fetch story %s: %s", story_id, exc)
+                return None
+
+            if not isinstance(item_data, dict):
+                return None
+            if item_data.get("type") != "story":
+                return None
+
+            title = str(item_data.get("title") or "Untitled")
+            author = str(item_data.get("by") or "unknown")
+            url = item_data.get("url") if isinstance(item_data.get("url"), str) else None
+            score = int(item_data.get("score") or 0)
+            comment_count = int(item_data.get("descendants") or 0)
+            ts = int(item_data.get("time") or 0)
+
+            return HackerNewsItem(
+                id=story_id,
+                title=title,
+                url=url,
+                score=score,
+                author=author,
+                comment_count=comment_count,
+                time=ts,
+            )
 
     def _request_json(self, client: httpx.Client, path: str) -> object:
         """Execute a GET request with simple retry handling."""

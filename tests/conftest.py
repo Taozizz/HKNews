@@ -39,6 +39,7 @@ def stub_fetch_tools(monkeypatch):
                 return []
             return sample_items[: max(0, min(limit, len(sample_items)))]
 
+
     class StubFetchContent:
         def __init__(self, *args, **kwargs):
             pass
@@ -65,3 +66,22 @@ def stub_fetch_tools(monkeypatch):
             )
 
     monkeypatch.setattr("agent.workflow.DeepSeekSummarizer", StubSummariser)
+
+    class StubTechContentFilter:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def is_tech_worthy(self, story, content_preview=None):
+            from tools.content_filter import ContentAnalysis
+            # Always return tech-worthy for testing
+            return ContentAnalysis(
+                is_tech_related=True,
+                confidence_score=0.9,
+                tech_categories=["Testing", "Development"],
+                reason="Stub filter for testing"
+            )
+
+        def should_include_in_journal(self, analysis):
+            return analysis.is_tech_related and analysis.confidence_score >= 0.7
+
+    monkeypatch.setattr("agent.workflow.TechContentFilter", StubTechContentFilter)
